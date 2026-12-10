@@ -2438,6 +2438,19 @@ function installDsiprouter() {
     setCredentials
     unset SERVICE_RELOAD_DISABLED
 
+    # save the DB admin login given with -dbadmin
+    # without it settings.py keeps the template's root login, so later setcredentials runs fail with
+    # 'Connection to DB failed', and clusterinstall (re-key and -dsipcsync) passes the wrong login to other nodes
+    if (( ${ROOT_DB_FROM_CMDLINE:-0} == 1 )); then
+        [[ -n "$ROOT_DB_USER" ]] && setConfigAttrib 'ROOT_DB_USER' "$ROOT_DB_USER" ${DSIP_CONFIG_FILE} -q
+        [[ -n "$ROOT_DB_HOST" ]] && setConfigAttrib 'ROOT_DB_HOST' "$ROOT_DB_HOST" ${DSIP_CONFIG_FILE} -q
+        [[ -n "$ROOT_DB_PORT" ]] && setConfigAttrib 'ROOT_DB_PORT' "$ROOT_DB_PORT" ${DSIP_CONFIG_FILE} -q
+        [[ -n "$ROOT_DB_NAME" ]] && setConfigAttrib 'ROOT_DB_NAME' "$ROOT_DB_NAME" ${DSIP_CONFIG_FILE} -q
+        if [[ -n "$ROOT_DB_PASS" ]]; then
+            setConfigAttrib 'ROOT_DB_PASS' "$(encryptCreds -kf "$DSIP_PRIV_KEY" "$ROOT_DB_PASS" </dev/null)" ${DSIP_CONFIG_FILE} -qb
+        fi
+    fi
+
     # the GUI backs up the kamailio DB as the kamailio DB user
     grantKamDBRoutinePrivs ||
         printwarn 'Could not allow the kamailio DB user to read stored routines, backups from the GUI will fail'
@@ -3308,7 +3321,7 @@ function setCredentials() {
         SHELL_CMDS+=("setConfigAttrib 'ROOT_DB_HOST' '$SET_ROOT_DB_HOST' ${DSIP_CONFIG_FILE} -q;")
     fi
     if [[ -n ${SET_ROOT_DB_PORT+set} ]]; then
-        SHELL_CMDS+=("setConfigAttrib 'ROOT_DB_PORT' '$ROOT_KAM_DB_PORT' ${DSIP_CONFIG_FILE} -q;")
+        SHELL_CMDS+=("setConfigAttrib 'ROOT_DB_PORT' '$SET_ROOT_DB_PORT' ${DSIP_CONFIG_FILE} -q;")
     fi
     if [[ -n ${SET_ROOT_DB_NAME+set} ]]; then
         SHELL_CMDS+=("setConfigAttrib 'ROOT_DB_NAME' '$SET_ROOT_DB_NAME' ${DSIP_CONFIG_FILE} -q;")
@@ -4730,6 +4743,8 @@ function processCMD() {
                         TMP_VAL=$(parseDBConnURI -host "$DB_CONN_URI") && export ROOT_DB_HOST="$TMP_VAL"
                         TMP_VAL=$(parseDBConnURI -port "$DB_CONN_URI") && export ROOT_DB_PORT="$TMP_VAL"
                         TMP_VAL=$(parseDBConnURI -name "$DB_CONN_URI") && export ROOT_DB_NAME="$TMP_VAL"
+                        # remember to save this login, later setcredentials / clusterinstall runs need it
+                        export ROOT_DB_FROM_CMDLINE=1
                         ;;
                     -dsipcsync|--dsip-clustersync=*)
                         if echo "$1" | grep -q '=' 2>/dev/null; then
