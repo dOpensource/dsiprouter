@@ -3902,7 +3902,7 @@ function clusterInstall() { (
     local CLUSTER_GUI_USER CLUSTER_GUI_PASS CLUSTER_API_TOKEN CLUSTER_MAIL_USER CLUSTER_MAIL_PASS CLUSTER_IPC_TOKEN
     local CLUSTER_KAM_DB_USER CLUSTER_KAM_DB_PASS CLUSTER_KAM_DB_NAME CLUSTER_ROOT_DB_USER CLUSTER_ROOT_DB_PASS CLUSTER_ROOT_DB_NAME
     local SSH_CMD=() RSYNC_CMD=()
-    local TMP_PRIV_KEY="/tmp/dsip_privkey"
+    local TMP_PRIV_KEY REMOTE_TMP_PRIV_KEY
     local CLUSTER_SYNC=0
     # default ssh options
     local SSH_OPTS=(-o StrictHostKeyChecking=no -o CheckHostIp=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -x)
@@ -3952,6 +3952,14 @@ function clusterInstall() { (
     if (( $CLUSTER_SYNC == 1 )); then
         CLUSTER_GUI_PASS=$(urandomChars 64)
     fi
+
+    # the local copy of the key gets a unique name, and each node receives it under a different name,
+    # so a node that is also the local machine can't consume the local copy before later nodes get it
+    TMP_PRIV_KEY=$(mktemp /tmp/dsip_privkey.XXXXXXXX) || {
+        printerr 'Could not create a temporary file for the private key'
+        exit 1
+    }
+    REMOTE_TMP_PRIV_KEY="${TMP_PRIV_KEY}.node"
 
     # create private key if not set on cmdline
     if [[ -n "${SET_DSIP_PRIV_KEY}" ]]; then
@@ -4055,7 +4063,7 @@ EOSSH
 
         printdbg "Copying project files to ${HOST}"
         ${RSYNC_CMD[@]} ${RSYNC_OPTS[@]} --rsh="ssh ${SSH_OPTS[*]} -o IPQoS=throughput" -a ${LOCAL_PROJECT_DIR}/ ${SSH_REMOTE_HOST}:/tmp/dsiprouter/ 2>&1 &&
-        ${RSYNC_CMD[@]} ${RSYNC_OPTS[@]} --rsh="ssh ${SSH_OPTS[*]} -o IPQoS=throughput" ${TMP_PRIV_KEY} ${SSH_REMOTE_HOST}:${TMP_PRIV_KEY} 2>&1
+        ${RSYNC_CMD[@]} ${RSYNC_OPTS[@]} --rsh="ssh ${SSH_OPTS[*]} -o IPQoS=throughput" ${TMP_PRIV_KEY} ${SSH_REMOTE_HOST}:${REMOTE_TMP_PRIV_KEY} 2>&1
         if (( $? != 0 )); then
             printerr "Copying files to ${HOST} failed"
             exit 1
@@ -4068,6 +4076,9 @@ EOSSH
                 set -x
             fi
 
+            # never leave a copy of the key behind on the node, even if a step below fails
+            trap 'rm -f ${REMOTE_TMP_PRIV_KEY}' EXIT
+
             # setting up project files on node
             mkdir -p ${DSIP_PROJECT_DIR}
             cp -af /tmp/dsiprouter/. ${DSIP_PROJECT_DIR}/
@@ -4076,7 +4087,7 @@ EOSSH
             if [ ! -f "${DSIP_SYSTEM_CONFIG_DIR}/.clusterinstallcomplete" ]; then
                 # setup cluster private key on node
                 mkdir -p ${DSIP_SYSTEM_CONFIG_DIR}
-                mv -f ${TMP_PRIV_KEY} ${DSIP_PRIV_KEY}
+                mv -f ${REMOTE_TMP_PRIV_KEY} ${DSIP_PRIV_KEY}
                 chown root:root ${DSIP_PRIV_KEY}
                 chmod 0400 ${DSIP_PRIV_KEY}
 
@@ -4096,7 +4107,9 @@ EOSSH
                 [[ -n "$CLUSTER_ROOT_DB_NAME" ]] && export SET_ROOT_DB_NAME="$CLUSTER_ROOT_DB_NAME"
 
                 # run script command
-                ${DSIP_PROJECT_DIR}/dsiprouter.sh install -dns ${SSH_SYNC_ARGS[@]}
+                # dnsmasq (-dns) is not forced: it is only needed for DMQ (local.cluster), pass -dns explicitly to install it
+                # stdin is this script, so don't let the installer read from it
+                ${DSIP_PROJECT_DIR}/dsiprouter.sh install ${SSH_SYNC_ARGS[@]} </dev/null
 
                 # create indicator in case we iterate over this node again (if this command is re-run)
                 RETVAL=\$?
@@ -4112,12 +4125,23 @@ EOSSH
                 export SET_ROOT_DB_PASS=\${SET_ROOT_DB_PASS:-\$(decryptConfigAttrib ROOT_DB_PASS ${DSIP_CONFIG_FILE})}
 
                 # setup cluster private key on node
+                # keep the current key and settings until the settings are re-encrypted,
+                # otherwise a failure leaves settings that nothing can decrypt
                 mkdir -p ${DSIP_SYSTEM_CONFIG_DIR}
-                mv -f ${TMP_PRIV_KEY} ${DSIP_PRIV_KEY}
+                [ -f "${DSIP_PRIV_KEY}" ] && cp -af ${DSIP_PRIV_KEY} ${DSIP_PRIV_KEY}.clusterbak
+                cp -af ${DSIP_CONFIG_FILE} ${DSIP_CONFIG_FILE}.clusterbak
+                mv -f ${REMOTE_TMP_PRIV_KEY} ${DSIP_PRIV_KEY}
                 chown root:root ${DSIP_PRIV_KEY}
                 chmod 0400 ${DSIP_PRIV_KEY}
 
-                dsiprouter setcredentials
+                # stdin is this script, so don't let setcredentials read from it
+                if ! dsiprouter setcredentials </dev/null; then
+                    [ -f "${DSIP_PRIV_KEY}.clusterbak" ] && mv -f ${DSIP_PRIV_KEY}.clusterbak ${DSIP_PRIV_KEY}
+                    mv -f ${DSIP_CONFIG_FILE}.clusterbak ${DSIP_CONFIG_FILE}
+                    echo "setcredentials failed, the previous private key and settings were restored" >&2
+                    exit 1
+                fi
+                rm -f ${DSIP_PRIV_KEY}.clusterbak ${DSIP_CONFIG_FILE}.clusterbak
             fi
 EOSSH
 
