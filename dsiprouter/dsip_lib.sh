@@ -393,7 +393,7 @@ function enableKamailioConfigAttrib() {
     local NAME="$1"
     local CONFIG_FILE="$2"
 
-    sed -i -r -e "s~#+(!(define|trydef|redefine)[[:space:]]? $NAME)~#\1~g" ${CONFIG_FILE}
+    sed -i -r -e "s~#+(!(define|trydef|redefine)[[:space:]]? $NAME)([[:space:]]|$)~#\1\3~g" ${CONFIG_FILE}
 }
 export -f enableKamailioConfigAttrib
 
@@ -403,7 +403,7 @@ function disableKamailioConfigAttrib() {
     local NAME="$1"
     local CONFIG_FILE="$2"
 
-    sed -i -r -e "s~#+(!(define|trydef|redefine)[[:space:]]? $NAME)~##\1~g" ${CONFIG_FILE}
+    sed -i -r -e "s~#+(!(define|trydef|redefine)[[:space:]]? $NAME)([[:space:]]|$)~##\1\3~g" ${CONFIG_FILE}
 }
 export -f disableKamailioConfigAttrib
 
