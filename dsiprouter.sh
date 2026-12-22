@@ -4342,6 +4342,25 @@ function updatePermissions() {
 }
 export -f updatePermissions
 
+function configureLogRotate() {
+
+    # Setup logrotate for rsyslog
+    cp -f ${DSIP_PROJECT_DIR}/resources/logrotate/rsyslog /etc/logrotate.d/rsyslog
+    # Change the logrotate time from daily to hourly in efforts to prevent the filesystem from becoming full.
+    sed 's/\(OnCalendar\)=daily/\1=hourly/'  /etc/systemd/system/timers.target.wants/logrotate.timer
+
+}
+
+function removeLogRotate() {
+
+    # Remove logrotate for rsyslog
+    rm -f ${DSIP_PROJECT_DIR}/resources/logrotate/rsyslog 
+    # Change the logrotate time back to the default of daily
+    sed 's/\(OnCalendar\)=hourly/\1=daily/'  /etc/systemd/system/timers.target.wants/logrotate.timer
+
+}
+
+
 # really only useful on systems with limited RAM (where we usually test)
 function createSwapFile() {
     local SWAP_FILE="${DSIP_LIB_DIR}/swap"
@@ -4581,7 +4600,7 @@ function processCMD() {
     case $ARG in
         install)
             # always add official repo's, set platform, and create init service
-            RUN_COMMANDS+=(configureSystemPath setCloudPlatform createInitService createSwapFile installDsiprouterCli)
+            RUN_COMMANDS+=(configureSystemPath setCloudPlatform createInitService createSwapFile configureLogRotate installDsiprouterCli)
             shift
 
             local NEW_ROOT_DB_USER="" NEW_ROOT_DB_PASS="" NEW_ROOT_DB_NAME="" DB_CONN_URI="" TMP_ARG=""
@@ -4847,7 +4866,7 @@ function processCMD() {
                     # same goes for official repo configs, we only remove if all dsiprouter configs are being removed
                     -all|--all)
                         DEFAULT_SERVICES=0
-                        RUN_COMMANDS+=(uninstallRTPEngine uninstallDsiprouter uninstallNginx uninstallKamailio uninstallMysql uninstallDnsmasq uninstallSipsak uninstallDsiprouterCli removeSwapFile removeInitService revertSystemRepos revertSystemPath)
+                        RUN_COMMANDS+=(uninstallRTPEngine uninstallDsiprouter uninstallNginx uninstallKamailio uninstallMysql uninstallDnsmasq uninstallSipsak uninstallDsiprouterCli removeSwapFile removeLogRotate removeInitService revertSystemRepos revertSystemPath)
                         shift
                         ;;
                     *)  # fail on unknown option
