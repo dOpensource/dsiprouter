@@ -1,0 +1,9 @@
+
+#endpointgroups thead th .dt-column-header {
+    justify-content: center !important;
+}
+
+#endpointgroups thead th .dt-column-title {
+    text-align: center !important;
+    flex-grow: 0 !important;
+}

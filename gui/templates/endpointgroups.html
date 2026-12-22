@@ -3,6 +3,7 @@
 {% block title %}Endpoint Groups{% endblock %}
 
 {% block custom_css %}
+  {{ link_tag('endpointgroups') }}
 {% endblock %}
 
 {% block table_headers %}
@@ -40,6 +41,7 @@
     <thead>
     <tr class='element-row'>
       <th data-field="name">Name</th>
+      <th data-field="reg_status">Registration Status</th>
       <th data-field="gwgroupid">ID</th>
     </tr>
     </thead>

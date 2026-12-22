@@ -565,6 +565,7 @@
       },
       "columns": [
         {"data": "name"},
+	{"data": "reg_status"},
         {"data": "gwgroupid"}
         //{ "data": "gwlist", visible: false },
       ],

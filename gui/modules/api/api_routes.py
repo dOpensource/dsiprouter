@@ -1221,11 +1221,22 @@ def listEndpointGroups():
             # Grap the description field, which is comma seperated key/value pair
             fields = strFieldsToDict(endpointgroup.description)
 
+            # Grab the Registration Status of an EndpointGroup if type if username/password
+            reg_status = None
+            subscriber = db.query(Subscribers).filter(Subscribers.rpid == endpointgroup.id).first()
+            if subscriber is not None:
+                sql = text('select last_modified from location inner join subscriber where location.username = :subscriber_username')
+                location  = db.execute(sql, {'subscriber_username':subscriber.username}).first()
+            
+                if location is not None:
+                    reg_status = f"Registered (last: {location.last_modified})"
+
             # append summary of endpoint group data
             response_data.append({
                 'gwgroupid': endpointgroup.id,
                 'name': fields['name'],
-                'gwlist': endpointgroup.gwlist
+                'gwlist': endpointgroup.gwlist,
+                'reg_status': reg_status
             })
 
         return createApiResponse(
