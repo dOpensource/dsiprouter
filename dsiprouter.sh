@@ -4346,6 +4346,8 @@ function configureLogRotate() {
 
     # Setup logrotate for rsyslog
     cp -f ${DSIP_PROJECT_DIR}/resources/logrotate/rsyslog /etc/logrotate.d/rsyslog
+    # Change the logrotate time from daily to hourly in efforts to prevent the filesystem from becoming full.
+    sed 's/\(OnCalendar\)=daily/\1=hourly/'  /etc/systemd/system/timers.target.wants/logrotate.timer
 
 }
 
@@ -4353,6 +4355,8 @@ function removeLogRotate() {
 
     # Remove logrotate for rsyslog
     rm -f ${DSIP_PROJECT_DIR}/resources/logrotate/rsyslog 
+    # Change the logrotate time back to the default of daily
+    sed 's/\(OnCalendar\)=hourly/\1=daily/'  /etc/systemd/system/timers.target.wants/logrotate.timer
 
 }
 
