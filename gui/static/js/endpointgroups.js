@@ -583,7 +583,7 @@
       else {
         //table.$('tr.selected').removeClass('selected');
         $(this).addClass('selected');
-        gwgroupid = $(this).find('td').eq(1).text()
+        gwgroupid = $(this).find('td').eq(2).text()
         //console.log(gwgroupid);
         $('#edit').modal('show');
       }
