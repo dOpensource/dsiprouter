@@ -223,6 +223,18 @@ createChangelogSections() {
         }' "$3"
 }
 
+# check that the tags of the releases are available, without them the changes of older releases would be added again
+# usage:    checkReleaseTags <layout file>
+checkReleaseTags() {
+    local TAG
+
+    grep -q '^R ' "$1" || return 1
+    while read -r TAG; do
+        git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || return 1
+    done < <(sed -n 's%^\[//\]: # (START_SECTION RELEASE \(.*\))$%\1%p' "$CHANGELOG_FILE" 2>/dev/null)
+    return 0
+}
+
 # create or update the changelog file
 # notes:    a section is only created for the commits the changelog does not have yet, the other sections are reused as they are
 #           the sections of commits that are no longer part of the layout are dropped
@@ -247,6 +259,11 @@ createChangelog() {
     mkdir -p "${WORK_DIR}/sections"
 
     createChangelogLayout >"${WORK_DIR}/layout"
+    if ! checkReleaseTags "${WORK_DIR}/layout"; then
+        echo "WARNING: release tags are missing, ${CHANGELOG_FILE} is not updated. Get them from the dSIPRouter repo with: git fetch --tags <remote>" >&2
+        rm -rf "$WORK_DIR"
+        return 0
+    fi
     sed -n 's%^C %%p' "${WORK_DIR}/layout" >"${WORK_DIR}/commits"
     : >"${WORK_DIR}/existing"
     if [[ -e "$CHANGELOG_FILE" ]]; then
