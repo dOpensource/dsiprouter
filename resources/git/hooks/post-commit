@@ -19,8 +19,12 @@ PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 CHANGELOG_FILE="CHANGELOG.md"
 # tags that mark a release, the commits in the changelog are grouped by the release they were first part of
 RELEASE_TAG_PATTERN="${RELEASE_TAG_PATTERN:-v[0-9]*-rel}"
+# number of releases to keep in the changelog, newest first, the commits that are not released yet are always kept
+RELEASE_LIMIT="${RELEASE_LIMIT:-1}"
 # title of our changelog
 CHANGELOG_TITLE="CHANGELOG"
+# where the changes of older releases can be found, forks do not have releases of their own
+RELEASES_URL="https://github.com/dOpensource/dsiprouter/releases"
 # indicator that we commited the changelog
 CHANGELOG_INDICATOR_FILE="${PROJECT_ROOT}/.changelog_commited"
 # indicator that post commit hooks have been disabled
@@ -112,7 +116,8 @@ getMDCommitSectionNames() {
 }
 export -f getMDCommitSectionNames
 
-# list the commits of HEAD grouped by the release they were first part of
+# list the commits of HEAD since the last release and the ones in the newest RELEASE_LIMIT releases
+# the commits are grouped by the release they were first part of
 # output:   "R <tag> <date>" for each release (newest first) followed by "C <hash>" for each of its commits (git log order)
 #           commits that are not part of a release yet are listed first, after the line "U"
 # notes:    a release is a tag matching RELEASE_TAG_PATTERN, releases are ordered by the version number in the tag
@@ -135,7 +140,7 @@ createChangelogLayout() {
             git rev-list --no-merges "$TAG" | sed "s%^%T ${TAG} %"
         done
         git rev-list --no-merges HEAD | sed 's%^%H %'
-    } | awk '
+    } | awk -v limit="$RELEASE_LIMIT" '
         $1 == "D" { date[$2] = $3; next }
         $1 == "T" {
             if (!($2 in known)) { known[$2] = 1; tags[++ntags] = $2 }
@@ -151,8 +156,9 @@ createChangelogLayout() {
                 if (ntags > 0) print "U"
                 printf "%s", commits[""]
             }
-            for (i = ntags; i >= 1; i--) {
+            for (i = ntags; i >= 1 && listed < limit; i--) {
                 if (tags[i] in commits) {
+                    listed++
                     print "R " tags[i] " " date[tags[i]]
                     printf "%s", commits[tags[i]]
                 }
@@ -217,9 +223,21 @@ createChangelogSections() {
         }' "$3"
 }
 
+# check that the tags of the releases are available, without them the changes of older releases would be added again
+# usage:    checkReleaseTags <layout file>
+checkReleaseTags() {
+    local TAG
+
+    grep -q '^R ' "$1" || return 1
+    while read -r TAG; do
+        git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || return 1
+    done < <(sed -n 's%^\[//\]: # (START_SECTION RELEASE \(.*\))$%\1%p' "$CHANGELOG_FILE" 2>/dev/null)
+    return 0
+}
+
 # create or update the changelog file
 # notes:    a section is only created for the commits the changelog does not have yet, the other sections are reused as they are
-#           the sections of commits that are no longer part of HEAD are dropped
+#           the sections of commits that are no longer part of the layout are dropped
 #           the changelog is written to a temporary file first, it is read while the new one is created
 createChangelog() {
     local HEADER WORK_DIR RETVAL JOBS
@@ -240,8 +258,13 @@ createChangelog() {
     WORK_DIR=$(mktemp -d) || return 1
     mkdir -p "${WORK_DIR}/sections"
 
-    git --no-pager log --no-merges --format='%H' >"${WORK_DIR}/commits"
     createChangelogLayout >"${WORK_DIR}/layout"
+    if ! checkReleaseTags "${WORK_DIR}/layout"; then
+        echo "WARNING: release tags are missing, ${CHANGELOG_FILE} is not updated. Get them from the dSIPRouter repo with: git fetch --tags <remote>" >&2
+        rm -rf "$WORK_DIR"
+        return 0
+    fi
+    sed -n 's%^C %%p' "${WORK_DIR}/layout" >"${WORK_DIR}/commits"
     : >"${WORK_DIR}/existing"
     if [[ -e "$CHANGELOG_FILE" ]]; then
         EXISTING_CHANGELOG="$CHANGELOG_FILE"
@@ -254,7 +277,8 @@ createChangelog() {
     RETVAL=$?
 
     if (( $RETVAL == 0 )); then
-        printf -v HEADER '%s\n\n\n\n' "## $CHANGELOG_TITLE"
+        printf -v HEADER '%s\n\n%s\n\n\n\n' "## $CHANGELOG_TITLE" \
+            "Changes that are not released yet and the changes in the last release. For older releases see the [release notes](${RELEASES_URL})."
         {
             createMDRenderedSection 'HEADER' "$HEADER" &&
             createMDCommentSection 'COMMITS' "$(<"${WORK_DIR}/commits")" &&
