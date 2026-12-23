@@ -10,7 +10,8 @@ from shared import debugException, debugEndpoint, stripDictVals, strFieldsToDict
 from database import startSession, DummySession, Gateways, Address, UAC, GatewayGroups, Dispatcher, DsipGwgroup2LB, \
     OutboundRoutes
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
-from util.networking import hostToIP, safeUriToHost, safeFormatSipUri, safeStripPort, encodeSipUser
+from util.networking import hostToIP, safeUriToHost, safeUriToSipAddr, safeFormatSipUri, safeStripPort, \
+    encodeSipUser
 
 
 def displayCarrierGroups(gwgroup=None):
@@ -393,10 +394,14 @@ def addUpdateCarriers(data=None):
         if len(hostname) == 0:
             raise http_exceptions.BadRequest("Carrier hostname/address is required")
 
-        sip_addr = safeUriToHost(hostname, default_port=5060)
+        sip_addr = safeUriToSipAddr(hostname)
         if sip_addr is None:
             raise http_exceptions.BadRequest("Endpoint hostname/address is malformed")
-        host_addr = safeStripPort(sip_addr)
+        # the dispatcher destination column is the narrowest one the address is stored in
+        dispatcher_dst = 'sip:' + sip_addr
+        if len(dispatcher_dst) > Dispatcher.DESTINATION_MAX_LEN:
+            raise http_exceptions.BadRequest("Endpoint hostname/address is too long")
+        host_addr = safeStripPort(sip_addr.split(';', 1)[0])
 
         # Adding
         if len(gwid) <= 0:
@@ -418,7 +423,7 @@ def addUpdateCarriers(data=None):
                 Gatewaygroup.gwlist = ','.join(gwlist)
 
                 # Create dispatcher group with the set id being the gateway group id
-                dispatcher = Dispatcher(setid=gwgroup, destination=sip_addr, rweight=rweight, name=name, gwid=gwid)
+                dispatcher = Dispatcher(setid=gwgroup, destination=dispatcher_dst, rweight=rweight, name=name, gwid=gwid)
                 db.add(dispatcher)
             else:
                 host_ip = hostToIP(host_addr)
@@ -445,12 +450,13 @@ def addUpdateCarriers(data=None):
             if db.query(Dispatcher).filter(
                 Dispatcher.description.regexp_match(f'gwid={gwid}(;|$)')
             ).update({
+                "destination": safeFormatSipUri(dispatcher_dst),
                 "attrs": Dispatcher.buildAttrs(rweight=rweight)
             }, synchronize_session=False):
                 pass
             # add new dispatcher entry if it did not exist (gwgroup must also exist)
             elif len(gwgroup) > 0:
-                dispatcher = Dispatcher(setid=gwgroup, destination=sip_addr, rweight=rweight, name=name, gwid=gwid)
+                dispatcher = Dispatcher(setid=gwgroup, destination=dispatcher_dst, rweight=rweight, name=name, gwid=gwid)
                 db.add(dispatcher)
 
             # if address exists update
