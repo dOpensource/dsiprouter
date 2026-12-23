@@ -1445,6 +1445,10 @@ function configureKamailioDB() {
     withRootDBConn --db="$KAM_DB_NAME" mysql \
         < ${PROJECT_DSIP_DEFAULTS_DIR}/dsip_cdrinfo.sql
 
+    # Install schema for dsip_dns_mapping
+    withRootDBConn --db="$KAM_DB_NAME" mysql \
+        < ${PROJECT_DSIP_DEFAULTS_DIR}/dsip_dns_mapping.sql
+
     # Install schema for dsip_settings
     perl -e "\$hlen='$HASHED_CREDS_ENCODED_MAX_LEN'; \$clen='$AESCTR_CREDS_ENCODED_MAX_LEN';" \
         -pe 's%\@HASHED_CREDS_ENCODED_MAX_LEN%$hlen%g; s%\@AESCTR_CREDS_ENCODED_MAX_LEN%$clen%g;' \

@@ -1,6 +1,7 @@
 import socket, binascii, requests, re
 import requests.packages.urllib3.util.connection as urllib3_conn
 import ipaddress
+from threading import Thread
 from util.pyasync import mtexec
 
 # constants
@@ -197,6 +198,43 @@ def hostToIP(host, ip_ver=''):
         except:
             raise Exception("Endpoint hostname/address is malformed or not working:{0}".format(host))
     return None
+
+
+def hostToIPs(host, ip_ver='', timeout=5.0):
+    """
+    Convert host to all of the IP Addresses it resolves to\n
+    Supports conversion to IPv4 and IPv6\n
+    An IP Address is returned as is
+
+    :param host:        hostname/fqdn to convert to IPs
+    :type host:         str
+    :param ip_ver:      IP version to use '4'=>ipv4,'6'=>ipv6,''=>both
+    :type ip_ver:       str
+    :param timeout:     seconds to wait for the lookup to finish
+    :type timeout:      int|float
+    :return:            unique IP addresses of host in ascending order, IPv4 first, empty if the lookup failed
+    :rtype:             list
+    """
+
+    if isValidIP(host):
+        return [host]
+
+    sock_type = {'4': socket.AF_INET, '6': socket.AF_INET6}.get(ip_ver, socket.AF_UNSPEC)
+    results = []
+
+    def lookup():
+        try:
+            results.extend(socket.getaddrinfo(host, 0, sock_type, socket.SOCK_DGRAM))
+        except (OSError, UnicodeError):
+            pass
+
+    # the resolver has no timeout parameter, a lookup that takes too long is left behind in its thread
+    task = Thread(target=lookup, daemon=True)
+    task.start()
+    task.join(timeout)
+
+    ips = {ipaddress.ip_address(result[4][0]) for result in list(results)}
+    return [str(ip) for ip in sorted(ips, key=lambda ip: (ip.version, ip))]
 
 
 def ipToHost(ip, exclude_dsip_aliases=True):

@@ -10,6 +10,7 @@
 #   fusionpbx
 # supported commands:
 #   api         -   cleanleases
+#               -   refreshdns
 #               -   synclicenses
 #   cdr         -   sendreport <gwgroupid>
 #   fusionpbx   -   sync
@@ -29,6 +30,10 @@ if __name__ == '__main__':
         if cmd == 'cleanleases':
             from modules.api.cron_functions import cleanupLeases
             cleanupLeases()
+            sys.exit(0)
+        elif cmd == 'refreshdns':
+            from modules.api.carriergroups.dns_functions import refreshDnsAddresses
+            refreshDnsAddresses()
             sys.exit(0)
         elif cmd == 'synclicenses':
             from modules.api.licensemanager.functions import syncLicensesToGlobalState

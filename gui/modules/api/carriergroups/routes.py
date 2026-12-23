@@ -10,6 +10,7 @@ from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 from util.networking import getExternalIP
 from modules.api.api_functions import showApiError, api_security
 from modules.api.carriergroups.functions import addUpdateCarrierGroups, addUpdateCarriers
+from modules.api.carriergroups.dns_functions import deleteAddresses
 import settings
 
 carriergroups = Blueprint('carriergroups','__name__')
@@ -60,8 +61,11 @@ def deleteCarrierGroupData(db, gwgroupid):
         if 'addr_id' in fields:
             address_ids.append(fields['addr_id'])
 
-    if len(address_ids) > 0:
-        db.query(Address).filter(Address.id.in_(address_ids)).delete(synchronize_session=False)
+    # the entry of the registration server is only tagged with the carrier group
+    for row in db.query(Address.id).filter(Address.tag.regexp_match(f'gwgroup:{gwgroupid}(,|$)')):
+        address_ids.append(row.id)
+
+    deleteAddresses(db, address_ids)
 
     gateways.delete(synchronize_session=False)
 

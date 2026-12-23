@@ -37,6 +37,7 @@ function install {
     installSQL
     cronRemove -u dsiprouter 'dsiprouter_cron.py api'
     cronAppend -u dsiprouter "*/1 * * * * ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/dsiprouter_cron.py api cleanleases"
+    cronAppend -u dsiprouter "*/1 * * * * ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/dsiprouter_cron.py api refreshdns"
     cronAppend -u dsiprouter "0 0 * * * ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/dsiprouter_cron.py api synclicenses"
     printdbg "API module installed"
 }
