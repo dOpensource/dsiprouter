@@ -146,6 +146,8 @@ def reloadKamailio():
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'authservice_host', str(settings.TRANSNEXUS_AUTHSERVICE_HOST)]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'verifyservice_enabled', str(licensed_settings['TRANSNEXUS_VERIFYSERVICE_ENABLED'])]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'verifyservice_host', str(settings.TRANSNEXUS_VERIFYSERVICE_HOST)]))
+        if 'WITH_MSTEAMS' in features_enabled:
+            rpc_args.append(('127.0.0.1', 'cfg.sets', ['server', 'msteams_enabled', str(licensed_settings['MSTEAMS_ENABLED'])]))
         if 'WITH_STIRSHAKEN' in features_enabled:
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_enabled', str(licensed_settings['STIR_SHAKEN_ENABLED'])]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_prefix_a', str(settings.STIR_SHAKEN_PREFIX_A)]))

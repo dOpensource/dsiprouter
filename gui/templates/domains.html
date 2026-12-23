@@ -118,7 +118,7 @@
           <select class="authtype form-control" name="authtype">
             <option value="">Select Domain Type</option>
             <option value="passthru">Pass Thru to PBX</option>
-            {% if licenseValid('DSIP_MSTEAMS') == False %}(Subscription Required)
+            {% if licenseValid('DSIP_MSTEAMS') != 3 %}
               <option value="msteams-nosub">Microsoft Teams Direct Routing (Subscription Required)</option>
             {% else %}
               <option value="msteams">Microsoft Teams Direct Routing</option>
@@ -183,7 +183,7 @@
           <select class="authtype form-control" name="authtype">
             <option value="">Select Domain Type</option>
             <option value="passthru">Pass Thru to PBX</option>
-            {% if licenseValid('DSIP_MSTEAMS') == False %}
+            {% if licenseValid('DSIP_MSTEAMS') != 3 %}
               <option value="msteams-nosub">Microsoft Teams Direct Routing (Subscription Required)</option>
             {% else %}
               <option value="msteams">Microsoft Teams Direct Routing</option>

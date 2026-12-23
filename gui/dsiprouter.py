@@ -41,8 +41,8 @@ from modules.api.carriergroups.routes import carriergroups, addCarrierGroups
 from modules.api.carriergroups.functions import addUpdateCarriers, displayCarrierGroups, displayCarriers
 from modules.api.kamailio.functions import reloadKamailio
 from modules.api.licensemanager.classes import WoocommerceError
-from modules.api.licensemanager.functions import licenseDictToStateDict, getLicenseStatusFromStateDict, \
-    getLicenseStatus, recordLicenses
+from modules.api.licensemanager.functions import bindLicensesToMachine, getLicenseStatus, getLicenseWarnings, \
+    loadStoredLicenses, recordLicenses
 from modules.api.licensemanager.routes import license_manager
 from modules.api.outboundroutes.routes import outboundroutes
 from modules.api.auth.routes import user
@@ -2452,7 +2452,8 @@ def injectGlobals():
     return {
         'settings': settings,
         'state': state,
-        'licenseValid': lambda tag: getLicenseStatusFromStateDict(state['dsip_license_store'], tag),
+        'licenseValid': lambda tag: getLicenseStatus(license_tag=tag),
+        'licenseWarnings': getLicenseWarnings,
         'dynamicModules': dynamicModules,
         'user_groups': session.get('user_groups', [])
     }
@@ -2653,11 +2654,17 @@ def intializeGlobalState(**state_updates):
 
     try:
         # license checks are always performed on startup, not loaded from state file
-        state['dsip_license_store'] = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
-        state['license_server_unreachable'] = False
-        recordLicenses(state['dsip_license_store'].values(), prune=True)
-    except requests.exceptions.RequestException as ex:
-        IO.logerr(str(ex))
+        bindLicensesToMachine(in_gui=True)
+        licenses, failed = loadStoredLicenses()
+        state['dsip_license_store'] = {lc.license_key: lc for lc in licenses}
+        state['license_server_unreachable'] = len(failed) > 0
+        # the last known state of the ones that failed to load is used until the next check
+        recordLicenses(licenses, prune=True)
+        for license_id, error in failed.items():
+            IO.logerr('could not load the license {}: {}'.format(license_id, error))
+    except Exception as ex:
+        # the text of a request exception contains the license key
+        IO.logerr('could not load the licenses: {}'.format(type(ex).__name__))
         # if we failed to contact the license server, allow startup, but warn user
         # TODO: maybe we should use the alerting toolbar to display this notification instead
         state['dsip_license_store'] = {}

@@ -4,28 +4,87 @@ Licenses
 ^^^^^^^^
 
 Licenses are added and removed under System Settings -> License Manager or with ``dsiprouter licensemanager``.
-A license belongs to a single node, in a cluster the settings below are configured on each node.
+A license belongs to a single machine. In a cluster each node needs its own license and its own settings.
 
-Expiration Warnings
--------------------
+.. contents::
+   :local:
+   :depth: 1
 
-The licenses are checked once a day. A warning is sent 30, 14, 7 and 1 day(s) before a license expires.
-After a renewal the warnings start over, licenses without an expiration date are ignored.
+How Licenses Are Checked
+------------------------
 
-To receive the warnings by email:
+Every night at 00:00 the node asks the license server whether its licenses are still valid.
+A license that is confirmed is valid until the next daily check.
 
-1) Click on System Settings -> Global Settings.
+If a license can not be confirmed, nothing is turned off right away.
+The check tries again a few times within some minutes. If it still fails, a countdown of 7 days starts:
 
-2) Set ``DSIP_LICENSE_EMAIL`` to the address, separate multiple addresses with a comma, and click Save.
+======================================  ==================================================================
+When                                    What happens
+======================================  ==================================================================
+The daily check fails the first time    Warning: the features will be turned off in 7 days
+2 days before                           Warning: the features will be turned off in 2 days
+1 day before                            Warning: the features will be turned off in 1 day
+7 days after the first failed check     **Enforcement:** the features are turned off and a notice is sent
+======================================  ==================================================================
 
-3) Make sure the email server is configured, see the ``MAIL_`` settings on the same page.
+- Everything keeps working during the countdown.
+- The countdown ends as soon as the license is confirmed again. If a warning was sent, a message says that it no longer applies.
+- Each message explains what is wrong, which of your services are affected and how to fix it.
+- The warnings are also shown at the top of each page in the UI until the problem is fixed.
 
-When ``DSIP_LICENSE_EMAIL`` is empty the warnings are only written to the system log.
+These problems start the countdown:
 
-Disabled Settings
------------------
+- the license server can not be reached or does not give a usable answer
+- the license was activated on another machine, see `Moving or Copying a Server`_
+- the license is no longer active on the license server
+- the license expired and no expiration warning was sent before
 
-The settings below are turned off when no valid license with the tag is left:
+Licenses That Expire
+--------------------
+
+A warning is sent 30, 14, 7, 2 and 1 day(s) before a license expires.
+These warnings replace the countdown: if the license is not renewed, the features are turned off by the first daily check after
+the expiration date.
+
+After a renewal click Refresh in the License Manager. The next daily check picks it up as well.
+Licenses without an expiration date do not get these warnings.
+
+.. _license_enforcement:
+
+What Enforcement Means
+----------------------
+
+Only the features of the license in question are turned off. All other calls and features continue to work.
+
+=================  =======================  =============================================================================
+License Tag        Feature                  What stops working
+=================  =======================  =============================================================================
+DSIP_CORE          Core Subscription        - Software that uses the dSIPRouter API, API tokens are no longer accepted
+                                            - Email alerts about call limits and failing endpoints
+                                            - The pages for call detail records (CDRs) and upgrades
+                                            - Creating more than 2 voice agents
+
+                                            Phone calls are not affected.
+DSIP_MSTEAMS       Microsoft Teams          Microsoft Teams users can not make or receive calls through this server.
+                                            New calls from and to Teams are rejected with the SIP response
+                                            ``403 MSTeams Not Licensed``. Calls that are already connected are not cut off.
+                                            Teams domains can not be added, changed or tested in the UI.
+DSIP_STIRSHAKEN    STIR/SHAKEN              Outgoing calls are sent without a STIR/SHAKEN signature. They may be shown as
+                                            spam, and some carriers block them. The caller ID of incoming calls is not
+                                            checked.
+DSIP_TRANSNEXUS    TransNexus               Calls are sent without TransNexus. Outgoing calls are not signed or checked for
+                                            fraud, they may be shown as spam or blocked by some carriers. Incoming calls
+                                            are not verified.
+=================  =======================  =============================================================================
+
+The configuration of the features (domains, hosts, prefixes, certificates) is always kept.
+
+After the license is confirmed again:
+
+- The Core Subscription and Microsoft Teams work again without any other steps.
+- STIR/SHAKEN and TransNexus have to be turned on again on their page under System Settings, then reload Kamailio.
+  Enforcement turns off these settings:
 
 ===================     ========================================================================
 License Tag             Settings
@@ -34,29 +93,100 @@ DSIP_TRANSNEXUS         ``TRANSNEXUS_AUTHSERVICE_ENABLED``, ``TRANSNEXUS_VERIFYS
 DSIP_STIRSHAKEN         ``STIR_SHAKEN_ENABLED``
 ===================     ========================================================================
 
-- When a license is removed the settings are turned off right away.
-  If another license could not be checked at that moment, the next daily check turns them off.
-- When a license expires the settings are turned off by the next daily check.
-- When a license expires without a warning, is not active anymore or can not be verified, a notice is sent first and the
-  settings are turned off 7 days later.
-- When there was no valid license on this machine before, the settings are turned off by the next daily check.
+After a restart of Kamailio it can take up to a minute until calls from and to Microsoft Teams are rejected again.
 
-A notice lists the settings that were turned off, the email is sent again with the next daily check if it fails.
-The settings are turned off in the running Kamailio as well. If that fails the UI shows that a reload is required.
-The configuration of the features (hosts, prefixes, certificates) is kept, enable them again after adding or renewing a license.
+There is no countdown when:
 
-When Kamailio is reloaded, settings are only sent if they have a valid license or during the 7 days after a notice, even if they
-are turned on in ``settings.py``. They are sent as soon as the license is verified again.
+- a license is removed in the License Manager or with ``dsiprouter licensemanager``, its features are turned off right away
+- a feature is used on a machine that never had a valid license for it, the next daily check or Kamailio reload turns it off.
+  This includes the nodes of a cluster that share the Microsoft Teams domains but do not have their own license
+- the daily checks did not run for more than 7 days, for example because the server was turned off, and the first check fails
+- the clock of the server is more than a day behind the last check and the license server can not be reached
 
-License Server
---------------
+How to Fix a License Problem
+----------------------------
 
-The node must be able to reach ``https://dopensource.com`` to check the licenses.
+=============================================  ===========================================================================
+Message                                        What to do
+=============================================  ===========================================================================
+The server got no usable answer from the       Make sure the node can reach ``https://dopensource.com`` (outgoing TCP port
+license server                                 443). Check the firewall, proxy and DNS. To test it, run
+                                               ``curl -I https://dopensource.com`` on the node. Then click Refresh in the
+                                               License Manager.
+The license was activated on another machine   See `Moving or Copying a Server`_.
+The license expired                            Renew it at the `dSIPRouter Marketplace
+                                               <https://dopensource.com/product-category/dsiprouter/>`_, then click Refresh.
+                                               If you got a new license key, add it in the License Manager.
+The license is no longer active                Add the license key again in the License Manager. If that fails, check the
+                                               status of your subscription.
+There is no license                            Buy a license and add the key in the License Manager.
+The hardware ID could not be determined        Run ``dsiprouter restart -dsiprouter``, then click Refresh.
+The clock of the server is wrong               Run ``timedatectl set-ntp true``, then click Refresh.
+=============================================  ===========================================================================
 
-- A license stays valid for 7 days after the license server confirmed it the last time.
-- After that a notice is sent, and the settings are turned off 7 days later if the license server still can not be reached.
-- If the settings were turned off, turn them on again when the license server can be reached.
+To see the status of a license on the command line run ``dsiprouter licensemanager -check tag=<license tag>``.
+During a countdown it also shows the date of the enforcement.
 
-The last known state of the licenses is stored in ``/etc/dsiprouter/gui/license_state.json`` and belongs to a single machine.
-Without this file there is no notice and no period of 7 days until a license was verified again.
-When a node is moved or cloned, activate a license on the new machine.
+.. _license_move:
+
+Moving or Copying a Server
+--------------------------
+
+A license is tied to the machine ID of the operating system and to the hardware ID of the server or VM.
+Both are checked, because a copied VM often has the same machine ID as the original.
+
+A license has to be activated again when a VM was cloned, was restored from a backup as a new VM, or was moved to
+new hardware. Until then the countdown of 7 days applies on the new machine. The original machine is not affected.
+
+**The new server replaces the old one:**
+
+1) Shut down the old server.
+
+2) On the new server open System Settings -> License Manager and add the same license key again,
+   or run ``dsiprouter licensemanager -activate <license key>``.
+
+The features do not have to be turned off or configured again.
+
+If the new server is a new installation instead of a copy, remove the license on the old server before you add it on the new one.
+If the old server is not available anymore, contact support.
+
+**Both servers stay in use:** each server needs its own license.
+
+1) On the new server add the new license key in the License Manager.
+
+2) Remove the copied license on the new server. This does not affect the original server.
+
+Do not add the old key again on the new server, a license may only be used on one server.
+
+.. note::
+
+   A copy that was made before this check was introduced (version 0.795) is not recognized. Before you remove the license on such
+   a copy make sure that the original server can be reached, and add the license key there again afterwards.
+
+Moving a VM to another host without changing its hardware ID (live migration) does not affect the license.
+Some hypervisors ask whether a VM was moved or copied, choose "moved" only if the original is not used anymore.
+
+Receive the Messages by Email
+-----------------------------
+
+1) Click on System Settings -> Global Settings.
+
+2) Set ``DSIP_LICENSE_EMAIL`` to the address, separate multiple addresses with a comma, and click Save.
+
+3) Make sure the email server is configured, see the ``MAIL_`` settings on the same page.
+
+When ``DSIP_LICENSE_EMAIL`` is empty the messages are only written to the system log and shown in the UI.
+An email that could not be sent is sent again with the next daily check.
+
+Technical Details
+-----------------
+
+- The daily check is started by cron and also works when the UI is not running.
+- Enforcement is applied to the running Kamailio. If that fails the UI shows that a reload is required.
+- When Kamailio is reloaded, a feature that is turned on in ``settings.py`` without a valid license or countdown is sent as turned off.
+- The last known state of the licenses is stored in ``/etc/dsiprouter/gui/license_state.json``. Do not change or remove the file,
+  without it there is no countdown until a license was confirmed again.
+- After the upgrade to version 0.795 the hardware ID is stored with the existing licenses. On a server with existing licenses the
+  countdown applies once to all features that are used without a valid license at that time.
+- The hardware ID is written to ``/run/dsiprouter/machine_hardware`` each time dSIPRouter or Kamailio starts.
+  In a container the MAC address of the default network interface is used, give the container a fixed MAC address.

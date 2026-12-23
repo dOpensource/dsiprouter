@@ -256,17 +256,9 @@ def displayDomains():
                 'notes': notes
             }
 
-        license_status = getLicenseStatus(license_tag='DSIP_MSTEAMS')
-        if license_status == 0:
-            return render_template('domains.html', rows=res, pbxlookup=pbx_lookup, hc=False)
-
-        if license_status == 1:
-            return render_template('license_required.html', msg='license is not valid, ensure your license is still active')
-
-        if license_status == 2:
-            return render_template('license_required.html', msg='license is associated with another machine, re-associate it with this machine first')
-
-        return render_template('domains.html', rows=res, pbxlookup=pbx_lookup, hc=True)
+        # the other domains can be managed without a license
+        has_license = getLicenseStatus(license_tag='DSIP_MSTEAMS') == 3
+        return render_template('domains.html', rows=res, pbxlookup=pbx_lookup, hc=has_license)
 
     except sql_exceptions.SQLAlchemyError as ex:
         debugException(ex)
@@ -310,6 +302,9 @@ def addUpdateDomain():
         authtype = form['authtype'] if len(form['authtype']) > 0 else ''
         pbxs = request.form['pbx_list'] if len(form['pbx_list']) > 0 else ''
         notes = request.form['notes'] if len(form['notes']) > 0 else ''
+
+        if authtype == 'msteams' and getLicenseStatus(license_tag='DSIP_MSTEAMS') != 3:
+            return render_template('license_required.html', msg=None)
 
         # Adding
         if len(domain_id) <= 0:

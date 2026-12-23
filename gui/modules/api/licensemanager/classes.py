@@ -3,9 +3,49 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import requests, secrets, datetime, email.utils, functools
+import requests, secrets, datetime, email.utils, functools, hashlib, os, time, uuid
 from util.security import Credentials, AES_CTR
+import settings
 
+
+# ID of the (virtual) hardware, only root can read it so it is written when the service starts
+MACHINE_HARDWARE_FILE = os.path.join(os.path.dirname(settings.DSIP_PID_FILE), 'machine_hardware')
+
+class MachineIdentityError(Exception):
+    pass
+
+def getMachineId():
+    with open('/etc/machine-id', 'r') as f:
+        machine_id = f.read(WoocommerceLicense.MACHINE_ID_LEN)
+    if len(machine_id) != WoocommerceLicense.MACHINE_ID_LEN:
+        raise MachineIdentityError('the server machine-id is invalid')
+    return machine_id
+
+def getMachineBinding():
+    """
+    Get the ID of the machine a license is stored with
+
+    A copy of a VM often has the same machine ID, but not the same hardware ID
+
+    :return:    ID with the same length as the machine ID
+    :rtype:     str
+    """
+
+    try:
+        with open(MACHINE_HARDWARE_FILE, 'r') as f:
+            hardware_id = f.read().strip().lower()
+    except OSError:
+        hardware_id = ''
+    if len(hardware_id) == 0:
+        raise MachineIdentityError('the hardware ID is not known, restart dSIPRouter')
+    try:
+        # the byte order depends on the kernel and the hypervisor
+        parsed = uuid.UUID(hardware_id)
+        hardware_id = min(parsed.bytes, parsed.bytes_le).hex()
+    except ValueError:
+        pass
+    binding = hashlib.sha256('{}{}'.format(getMachineId(), hardware_id).encode('utf-8'))
+    return binding.hexdigest()[:WoocommerceLicense.MACHINE_ID_LEN]
 
 def wcApiPropagateHttpError(method):
     @functools.wraps(method)
@@ -62,12 +102,7 @@ class WoocommerceLicense(object):
                 raise ValueError('license_key must be a string or byte string')
             self._license_key = license_key
 
-            with open('/etc/machine-id', 'r') as f:
-                server_machine_id = f.read(WoocommerceLicense.MACHINE_ID_LEN)
-                if len(server_machine_id) != WoocommerceLicense.MACHINE_ID_LEN:
-                    raise Exception("the server machine-id is invalid")
-                self.__machine_id = server_machine_id
-                self.__machine_match = True
+            self.bindToMachine()
         elif key_combo is not None:
             if isinstance(key_combo, str):
                 if len(key_combo) == 0:
@@ -90,11 +125,8 @@ class WoocommerceLicense(object):
             except IndexError:
                 raise ValueError('key_combo is invalid')
 
-            with open('/etc/machine-id', 'r') as f:
-                server_machine_id = f.read(WoocommerceLicense.MACHINE_ID_LEN)
-                if len(server_machine_id) != WoocommerceLicense.MACHINE_ID_LEN:
-                    raise Exception("the server machine-id is invalid")
-                self.__machine_match = self.__machine_id == server_machine_id
+            # previous releases only stored the machine ID
+            self.__machine_match = self.__machine_id == getMachineId() or self.__machine_id == getMachineBinding()
         else:
             raise ValueError('one of license_key or key_combo is required')
 
@@ -128,6 +160,10 @@ class WoocommerceLicense(object):
     @property
     def machine_match(self):
         return self.__machine_match
+
+    def bindToMachine(self):
+        self.__machine_id = getMachineBinding()
+        self.__machine_match = True
 
     @property
     def tags(self):
@@ -228,6 +264,43 @@ class WoocommerceLicense(object):
         self._setServerTime(res)
 
         return r_json.get('success', False)
+
+    def activateHere(self, move=False):
+        """
+        Activate a license on this machine
+
+        :param move:    whether it may be moved from another machine, always the case for a stored license of another machine
+        :type move:     bool
+        :return:        None
+        :rtype:         None
+        """
+        if self.machine_match and not move:
+            self.activate()
+            return
+
+        self.sync()
+        # the activation of the other machine is only released if there is no other one left
+        if self._times_activated_max is not None and self._times_activated >= self._times_activated_max:
+            self.deactivate()
+        try:
+            self.activate()
+        except requests.RequestException:
+            # it is not active on any machine now
+            time.sleep(2)
+            self.activate()
+        self.bindToMachine()
+
+    def release(self):
+        """
+        Deactivate a license that is removed, the activation of another machine is not touched
+
+        :return:    whether the license was deactivated on the license server
+        :rtype:     bool
+        """
+        if not self.machine_match:
+            return False
+        self.deactivate()
+        return True
 
     @wcApiPropagateHttpError
     def deactivate(self):

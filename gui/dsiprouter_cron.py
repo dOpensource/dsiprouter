@@ -29,6 +29,8 @@ if __name__ == '__main__':
         if cmd == 'cleanleases':
             from modules.api.cron_functions import cleanupLeases
             cleanupLeases()
+            from modules.api.licensemanager.functions import reapplyEnforcement
+            reapplyEnforcement()
             sys.exit(0)
         elif cmd == 'synclicenses':
             from modules.api.licensemanager.cron_functions import syncLicenses

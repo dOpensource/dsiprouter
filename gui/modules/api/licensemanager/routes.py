@@ -9,7 +9,8 @@ from shared import debugEndpoint, debugException, StatusCodes, getRequestData, u
 from modules.api.api_functions import showApiError, api_security
 from modules.api.licensemanager.classes import WoocommerceLicense, WoocommerceError
 from modules.api.licensemanager.functions import (
-    searchLicenses, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings, syncLicensesToGlobalState
+    activateOrMoveLicense, searchLicenses, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings,
+    syncLicensesToGlobalState
 )
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 import settings
@@ -335,7 +336,7 @@ def activateLicense():
         else:
             lc = matches[0]
 
-        lc.activate()
+        activateOrMoveLicense(lc)
         addToLicenseStore(lc)
 
         response_payload['data'].append(dict(lc))
@@ -403,7 +404,7 @@ def deactivateLicense():
         else:
             lc = matches[0]
 
-        lc.deactivate()
+        lc.release()
         removeFromLicenseStore(lc)
         resetUnlicensedSettings(lc.tags, in_gui=True)
 

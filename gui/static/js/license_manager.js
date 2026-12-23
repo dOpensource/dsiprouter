@@ -58,13 +58,8 @@
         hideModal('#add');
         showNotification(response.msg);
 
-        license_table.row.add({
-          "tags": response.data[0].tags,
-          "license_key": response.data[0].license_key,
-          "active": response.data[0].active,
-          "valid": response.data[0].valid,
-          "expires": response.data[0].expires,
-        }).draw();
+        // the license is already in the table if it was moved
+        license_table.ajax.reload();
       },
       error: function(xhr, msg, error_msg) {
         error_msg = JSON.parse(xhr.responseText)["msg"];

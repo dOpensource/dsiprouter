@@ -15,8 +15,8 @@ import settings
 from shared import IO
 from util.ipc import sendSyncSettingsSignal
 from .classes import WoocommerceLicense
-from .functions import getLicenseStatus, licenseDictToStateDict, searchLicenses, addToLicenseStore, removeFromLicenseStore, \
-    resetUnlicensedSettings
+from .functions import getLicenseStatus, getLicenseWarnings, licenseDictToStateDict, loadStoredLicenses, searchLicenses, \
+    activateOrMoveLicense, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings
 
 def main():
     args = sys.argv[1:]
@@ -111,11 +111,12 @@ def removeLicenses(licenses, state_dict):
     tags = set()
     try:
         for license in licenses:
-            license.deactivate()
+            released = license.release()
             try:
                 removeFromLicenseStore(license, state_dict=state_dict)
             except:
-                license.activate()
+                if released:
+                    license.activate()
                 raise
             tags.update(license.tags)
     finally:
@@ -134,14 +135,14 @@ def cmdActivate(args):
         state_dict = None
         matches = searchLicenses(license_key=key)
     else:
-        state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+        state_dict = {lc.license_key: lc for lc in loadStoredLicenses()[0]}
         matches = searchLicenses(license_key=key, state_dict=state_dict)
     if len(matches) == 0:
         license = WoocommerceLicense(license_key=key)
     else:
         license = matches[0]
 
-    license.activate()
+    activateOrMoveLicense(license)
     try:
         addToLicenseStore(license, state_dict=state_dict)
     except:
@@ -161,7 +162,7 @@ def cmdImport(args):
     if dsip_runnning:
         state_dict = None
     else:
-        state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+        state_dict = {lc.license_key: lc for lc in loadStoredLicenses()[0]}
 
     # the keys are read from stdin when the file is given as "-"
     with (sys.stdin if args[0] == '-' else open(args[0], 'r')) as fp:
@@ -178,7 +179,7 @@ def cmdImport(args):
             else:
                 license = matches[0]
 
-            license.activate()
+            activateOrMoveLicense(license)
             try:
                 addToLicenseStore(license, state_dict)
             except:
@@ -255,7 +256,8 @@ def cmdCheck(args):
         key = args[0]
         tag = None
 
-    if isDsiprouterRunning():
+    # the status of a tag is read from the last known state of the licenses
+    if tag is not None or isDsiprouterRunning():
         status = getLicenseStatus(license_key=key, license_tag=tag)
     else:
         state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
@@ -272,6 +274,11 @@ def cmdCheck(args):
         return 1
     if status == 3:
         IO.printinfo('license is present and active')
+        for warning in getLicenseWarnings():
+            if warning['time'] is not None and tag in (None, warning['tag']):
+                IO.printwarn('the license could not be confirmed, {} will be turned off on {}'.format(
+                    warning['name'], warning['time'].replace(microsecond=0)
+                ))
         return 0
     IO.printerr('unable to determine status of license')
     return 1
