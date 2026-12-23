@@ -2519,7 +2519,7 @@ EOF
 
     # sphinx releases for python before 3.13 exclude the patched docutils in their metadata, so pip can not resolve it
     # they work with it, but on python before 3.11 they need roman, which docutils does not provide anymore
-    ${PYTHON_CMD} -m pip install --no-deps 'docutils>=0.23.1;python_version>="3.9"' \
+    ${PYTHON_CMD} -m pip install --no-deps 'docutils>=0.23.1,<0.24;python_version>="3.9"' \
         'roman;python_version>="3.9" and python_version<"3.11"' ||
         printwarn "Could not update docutils, the documentation is generated with the installed version"
 
