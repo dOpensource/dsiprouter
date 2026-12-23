@@ -36,6 +36,8 @@ function loadSettingsTable() {
     $('#settings-table tbody').empty();
   }
 
+  const editable = $('#settings-table').data('editable') === true;
+
   settings_table = $('#settings-table').DataTable({
     "ajax": {
       "url": "/api/v1/settings",
@@ -56,13 +58,14 @@ function loadSettingsTable() {
         "data": "value",
         "render": function(data, type, row) {
           const safeValue = data === null || data === undefined ? '' : String(data);
-          return `<input type="text" class="form-control" data-key="${escapeHtml(row.key)}" value="${escapeHtml(safeValue)}">`;
+          return `<input type="text" class="form-control" data-key="${escapeHtml(row.key)}" value="${escapeHtml(safeValue)}"${editable ? '' : ' readonly'}>`;
         }
       },
       {"data": "category"},
       {
         "data": null,
         "render": function(data, type, row) {
+          if (!editable) return '';
           const safeKey = JSON.stringify(row.key);
           return `<button onclick='updateSettingValue(${safeKey})' class="btn btn-primary">Save</button>
                   <button onclick='deleteSetting(${safeKey})' class="btn btn-danger">

@@ -22,7 +22,7 @@ from shared import allowed_file, dictToStrFields, isCertValid, rowToDict, debugE
 from util.sysrequests import fileRequest, isRequestOngoing
 from util.kamdb_backup import dumpKamDB, restoreKamDB
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
-from modules.api.api_functions import createApiResponse, showApiError, api_security, api_require_roles
+from modules.api.api_functions import createApiResponse, showApiError, api_security, api_require_roles, api_has_roles
 from modules.api.kamailio.functions import reloadKamailio
 from util.networking import getExternalIP, hostToIP, isValidIP, isValidHostname, parseGenericUri, safeUriToHost, safeStripPort, \
     check_host_type
@@ -1112,7 +1112,7 @@ def getEndpointGroup(gwgroupid):
         if subscriber is not None:
             auth['type'] = "userpwd"
             auth['user'] = subscriber.username
-            auth['pass'] = subscriber.password
+            auth['pass'] = subscriber.password if api_has_roles(['dsip_admin']) else ''
             auth['domain'] = subscriber.domain
         else:
             auth['type'] = "ip"
@@ -1177,7 +1177,7 @@ def getEndpointGroup(gwgroupid):
             gwgroup_data['fusionpbx']['enabled'] = "1"
             gwgroup_data['fusionpbx']['dbhost'] = domainmapping.db_host
             gwgroup_data['fusionpbx']['dbuser'] = domainmapping.db_username
-            gwgroup_data['fusionpbx']['dbpass'] = domainmapping.db_password
+            gwgroup_data['fusionpbx']['dbpass'] = domainmapping.db_password if api_has_roles(['dsip_admin']) else ''
 
         # CDR info
         gwgroup_data['cdr'] = {}
@@ -1422,13 +1422,17 @@ def updateEndpointGroups(gwgroupid=None):
                 request_payload['auth']['domain']) > 0 else settings.DEFAULT_AUTH_DOMAIN
             authdomain = safeUriToHost(authdomain)
 
+            # Get the existing username and domain_name if it exists
+            currentSubscriberInfo = db.query(Subscribers).filter(Subscribers.rpid == gwgroupid).first()
+            # the stored password is only shown to admins, for other users it is kept when no new one is provided
+            if authpass is None and currentSubscriberInfo is not None and not api_has_roles(['dsip_admin']):
+                authpass = currentSubscriberInfo.password
+
             if authuser is None or authpass is None:
                 raise http_exceptions.BadRequest("Auth username or password invalid")
             if authdomain is None:
                 raise http_exceptions.BadRequest("Auth domain is malformed")
 
-            # Get the existing username and domain_name if it exists
-            currentSubscriberInfo = db.query(Subscribers).filter(Subscribers.rpid == gwgroupid).first()
             if currentSubscriberInfo is not None:
                 # Check if the new username and domain is unique
                 if db.query(Subscribers).filter(
@@ -1860,6 +1864,15 @@ def updateEndpointGroups(gwgroupid=None):
             # Update FusionPBX
             # Update
             if fusionpbxenabled == 1:
+                # the stored password is only shown to admins, for other users it is kept when no new one is provided
+                if not fusionpbxdbpass and not api_has_roles(['dsip_admin']):
+                    domainmapping = db.query(dSIPMultiDomainMapping).filter(
+                        dSIPMultiDomainMapping.pbx_id == gwgroupid
+                    ).first()
+                    if domainmapping is not None:
+                        if fusionpbxdbhost != domainmapping.db_host:
+                            raise http_exceptions.BadRequest("Database password is required to change the database host")
+                        fusionpbxdbpass = domainmapping.db_password
                 # Update
                 if db.query(dSIPMultiDomainMapping).filter(dSIPMultiDomainMapping.pbx_id == gwgroupid).update(
                     {"pbx_id": gwgroupid, "db_host": fusionpbxdbhost, "db_username": fusionpbxdbuser,
@@ -2661,6 +2674,7 @@ def deleteNumberEnrichment(rule_id, request_payload=None):
 
 @api.route("/api/v1/numberenrichment/fetch", methods=['POST'])
 @api_security
+@api_require_roles(['dsip_admin', 'dsip_engineer'])
 def fetchNumberEnrichment(request_payload=None):
     """
     Fetch a CSV to import from an external server\n
@@ -3797,6 +3811,7 @@ def uploadCertificates(domain=None):
 
 @api.route("/api/v1/settings", methods=['GET'])
 @api_security
+@api_require_roles(['dsip_admin', 'dsip_engineer'])
 def getSettings():
     """Get all current settings from the database"""
     try:
@@ -3810,6 +3825,10 @@ def getSettings():
             settings_data = getDsipSettingsTableAsDict(settings.DSIP_ID)
         
         clean_settings_data = getAllowedSettings(settings_data)  # ensure allowed settings are loaded  
+        if not api_has_roles(['dsip_admin']):
+            clean_settings_data = {
+                k: v for k, v in clean_settings_data.items() if not k.endswith(('_PASS', '_PASSWORD', '_TOKEN', '_KEY'))
+            }
     
         return createApiResponse(
             msg='Settings retrieved',
@@ -3821,6 +3840,7 @@ def getSettings():
 
 @api.route("/api/v1/settings", methods=['POST'])
 @api_security
+@api_require_roles(['dsip_admin'])
 def addSetting():
     """Add or create a new setting"""
     try:
@@ -3858,6 +3878,7 @@ def addSetting():
 
 @api.route("/api/v1/settings/<key>", methods=['PUT'])
 @api_security
+@api_require_roles(['dsip_admin'])
 def updateSetting(key):
     """Update an existing setting"""
     try:
@@ -3885,6 +3906,7 @@ def updateSetting(key):
 
 @api.route("/api/v1/settings/<key>", methods=['DELETE'])
 @api_security
+@api_require_roles(['dsip_admin'])
 def deleteSetting(key):
     """Delete a setting (set to empty/None)"""
     try:

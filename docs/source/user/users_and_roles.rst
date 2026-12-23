@@ -13,7 +13,8 @@ Roles
 Role                                    Access
 ===================================     ==========================================================================
 dsip_admin                              Every page of the UI
-dsip_engineer                           Every page except Users, Backup and Restore and Upgrade
+dsip_engineer                           Every page except Users, Backup and Restore and Upgrade.
+                                        Global Settings can be viewed but not changed
 dsip_guest                              Every page except Users, Backup and Restore, Upgrade, Global Settings and
                                         Certificates
 ===================================     ==========================================================================
