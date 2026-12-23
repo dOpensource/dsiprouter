@@ -1240,6 +1240,24 @@ function withRootDBConn() {
 }
 export -f withRootDBConn
 
+# convert a csv file to SQL insert statements, existing rows are not changed
+# used instead of mysqlimport because MySQL 8+ does not allow LOAD DATA LOCAL by default
+# usage:    csvToSqlInsert <table> <columns> <delimiter> <csv_file | mysql
+function csvToSqlInsert() {
+    awk -F "$3" -v table="$1" -v columns="$2" -v quote="'" '
+        NF > 0 {
+            gsub(/\\/, "&&")
+            gsub(quote, quote quote)
+            values = ""
+            for (i = 1; i <= NF; i++) {
+                values = values (i > 1 ? "," : "") quote $i quote
+            }
+            print "INSERT IGNORE INTO " table " (" columns ") VALUES (" values ");"
+        }
+    '
+}
+export -f csvToSqlInsert
+
 # allow passing in connection details to bake into the command
 # standardizes our usage and avoids various pitfalls with the client APIs
 # usage:    withGivenDB [options] <mysql cmd> [mysql options/args]

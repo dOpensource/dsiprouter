@@ -1485,31 +1485,25 @@ function configureKamailioDB() {
             -e "TRUNCATE TABLE dr_gw_lists; TRUNCATE TABLE address; TRUNCATE TABLE dr_gateways; TRUNCATE TABLE dr_rules;"
     fi
 
-    # import default carriers and outbound routes
-    mkdir -p /tmp/defaults
-    # generate defaults subbing in dynamic values
-    cp -f ${PROJECT_DSIP_DEFAULTS_DIR}/dr_gw_lists.csv /tmp/defaults/dr_gw_lists.csv
+    # import default carriers and outbound routes, subbing in dynamic values
+    csvToSqlInsert 'dr_gw_lists' 'id,gwlist,description' ';' \
+        <${PROJECT_DSIP_DEFAULTS_DIR}/dr_gw_lists.csv |
+        withRootDBConn --db="$KAM_DB_NAME" mysql
     sed "s/FLT_CARRIER/$FLT_CARRIER/g; s/FLT_PBX/$FLT_PBX/g; s/FLT_MSTEAMS/$FLT_MSTEAMS/g" \
-        ${PROJECT_DSIP_DEFAULTS_DIR}/address.csv > /tmp/defaults/address.csv
+        ${PROJECT_DSIP_DEFAULTS_DIR}/address.csv |
+        csvToSqlInsert 'address' 'id,grp,ip_addr,mask,port,tag' ';' |
+        withRootDBConn --db="$KAM_DB_NAME" mysql
     sed "s/FLT_CARRIER/$FLT_CARRIER/g; s/FLT_PBX/$FLT_PBX/g; s/FLT_MSTEAMS/$FLT_MSTEAMS/g" \
-        ${PROJECT_DSIP_DEFAULTS_DIR}/dr_gateways.csv > /tmp/defaults/dr_gateways.csv
+        ${PROJECT_DSIP_DEFAULTS_DIR}/dr_gateways.csv |
+        csvToSqlInsert 'dr_gateways' 'gwid,type,address,strip,pri_prefix,attrs,description' ';' |
+        withRootDBConn --db="$KAM_DB_NAME" mysql
+    csvToSqlInsert 'dispatcher' 'id,setid,destination,flags,priority,attrs,description' ',' \
+        <${PROJECT_DSIP_DEFAULTS_DIR}/dispatcher.csv |
+        withRootDBConn --db="$KAM_DB_NAME" mysql
     sed "s/FLT_OUTBOUND/$FLT_OUTBOUND/g; s/FLT_INBOUND/$FLT_INBOUND/g" \
-        ${PROJECT_DSIP_DEFAULTS_DIR}/dr_rules.csv > /tmp/defaults/dr_rules.csv
-
-    # import default carriers
-    withRootDBConn mysqlimport \
-        --fields-terminated-by=';' --ignore-lines=0  -L $KAM_DB_NAME /tmp/defaults/dr_gw_lists.csv
-    withRootDBConn mysqlimport \
-        --fields-terminated-by=';' --ignore-lines=0  -L $KAM_DB_NAME /tmp/defaults/address.csv
-    withRootDBConn mysqlimport \
-        --fields-terminated-by=';' --ignore-lines=0  -L $KAM_DB_NAME /tmp/defaults/dr_gateways.csv
-    withRootDBConn mysqlimport \
-        --fields-terminated-by=',' --ignore-lines=0  -L $KAM_DB_NAME ${PROJECT_DSIP_DEFAULTS_DIR}/dispatcher.csv
-    withRootDBConn mysqlimport \
-        --fields-terminated-by=';' --ignore-lines=0  -L $KAM_DB_NAME /tmp/defaults/dr_rules.csv
-
-    # cleanup temp files
-    rm -rf /tmp/defaults
+        ${PROJECT_DSIP_DEFAULTS_DIR}/dr_rules.csv |
+        csvToSqlInsert 'dr_rules' 'ruleid,groupid,prefix,timerec,priority,routeid,gwlist,description' ';' |
+        withRootDBConn --db="$KAM_DB_NAME" mysql
 }
 
 # Try to locate the Kamailio modules directory.  It will use the last modules directory found
