@@ -91,6 +91,8 @@ After the upgrade:
 - TLS clients do not have to present a certificate anymore. This is also changed in the TLS profiles of uploaded certificates, unless the profile was changed by hand.
 - Carriers and carrier groups that use a hostname are resolved again every 5 minutes, see ``DNS_REFRESH_INTERVAL`` in the settings. This includes the carriers that were added before the upgrade.
 - Carriers with parameters in the address, for example ``;transport=tls``, lost these parameters when they were saved with a previous version. Edit these carriers and enter the address again.
+- The first daily check after the upgrade assigns the licenses to the server. When a license is used on more than one server, upgrade all of them
+  and wait for their next daily check before you move the license. Servers with a previous version do not notice that a license was moved.
 - Set ``DSIP_LICENSE_EMAIL`` in the settings to get the license warnings by email. When it is empty they are only written to the system log and shown in the UI.
 - With a MySQL server, load balancing and the ids of gateways are corrected in the database. No change is needed with MariaDB.
 
