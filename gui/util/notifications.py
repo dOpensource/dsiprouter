@@ -80,7 +80,7 @@ def sendEmail(recipients, text_body, html_body=None, subject=settings.MAIL_DEFAU
             mailpass = settings.MAIL_PASSWORD
 
         # print("sending email")
-        with smtplib.SMTP(settings.MAIL_SERVER, settings.MAIL_PORT) as server:
+        with smtplib.SMTP(settings.MAIL_SERVER, settings.MAIL_PORT, timeout=30) as server:
             server.connect(settings.MAIL_SERVER, settings.MAIL_PORT)
             server.ehlo()
             if settings.MAIL_USE_TLS:

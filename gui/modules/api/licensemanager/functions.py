@@ -3,13 +3,16 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import socket
-from database import updateDsipSettingsTable
+import contextlib, fcntl, json, os, socket
+from datetime import datetime
+from importlib import reload
+from database import getDsipSettingsTableAsDict, updateDsipSettingsTable
 from shared import IO, updateConfig
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict, sendSyncSettingsSignal
 from util.notifications import sendEmail
-from util.pyasync import mpexec
+from util.pyasync import mpexec, thread
 from modules.api.licensemanager.classes import WoocommerceLicense, AES_CTR
+from sysloginit import initSyslogLogger
 import settings
 
 
@@ -23,6 +26,10 @@ LICENSED_SETTINGS = {
         'STIR_SHAKEN_ENABLED': 0,
     },
 }
+
+# state of the license notices and resets
+# kept next to settings.py, which holds the licenses: it is owned by the dsiprouter user and survives a reboot
+NOTICES_FILE = os.path.join(os.path.dirname(settings.__file__), 'license_notices.json')
 
 
 # must be defined here or mpexec will fail to copy the func to child procs
@@ -46,12 +53,58 @@ def licenseDictToStateDict(keystore):
 
     return {lc.license_key: lc for lc in quickLoadLicenses(keystore)}
 
+def getLicenseStore():
+    """
+    Get the stored licenses, another process (GUI, CLI) may have changed them since the settings were loaded
+
+    :return:    encrypted license keys by license id
+    :rtype:     dict
+    """
+
+    if settings.LOAD_SETTINGS_FROM == 'db':
+        return getDsipSettingsTableAsDict(settings.DSIP_ID)['DSIP_LICENSE_STORE']
+    return reload(settings).DSIP_LICENSE_STORE
+
 def syncLicensesToGlobalState():
     state = getSharedMemoryDict(STATE_SHMEM_NAME)
-    licenses = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
-    state['dsip_license_store'] = licenses
+    state['dsip_license_store'] = licenseDictToStateDict(getLicenseStore())
     state['license_server_unreachable'] = False
-    return licenses
+
+# must be defined here or mpexec will fail to copy the func to child procs
+def __tryGetLicense(license_id, license):
+    try:
+        lc = WoocommerceLicense(key_combo=license, decrypt=True)
+        # make sure the data can be parsed before acting on it
+        lc.asDict()
+        ', '.join(lc.tags)
+        return license_id, lc, None
+    except Exception as ex:
+        # the text of a request exception contains the license key
+        return license_id, None, type(ex).__name__
+
+def syncLoadableLicensesToGlobalState():
+    """
+    Refresh the licenses in the global state, a license that fails to load keeps its last known state
+    Nothing is changed if no license could be loaded, the license server is then considered unreachable
+
+    :return:    loaded licenses, licenses that failed by id: name of the error, last known tags or None
+    :rtype:     tuple[list[WoocommerceLicense], dict]
+    """
+
+    state = getSharedMemoryDict(STATE_SHMEM_NAME)
+    results = mpexec(__tryGetLicense, getLicenseStore().items())
+    loaded = [lc for _, lc, error in results if error is None]
+    known = {str(lc.id): lc for lc in state['dsip_license_store'].values()}
+    failed = {
+        license_id: (error, known[license_id].tags if license_id in known else None)
+        for license_id, _, error in results if error is not None
+    }
+
+    if len(loaded) > 0 or len(failed) == 0:
+        kept = [known[license_id] for license_id in failed if license_id in known]
+        state['dsip_license_store'] = {lc.license_key: lc for lc in kept + loaded}
+        state['license_server_unreachable'] = False
+    return loaded, failed
 
 def getLicenseStatusFromStateDict(license_state, tag):
     """
@@ -206,7 +259,7 @@ def getLicenseStatus(license_key=None, license_tag=None, state_dict=None):
 def addToLicenseStore(license, state_dict=None):
     if state_dict is None:
         state_dict = getSharedMemoryDict(STATE_SHMEM_NAME)['dsip_license_store']
-    license_store = settings.DSIP_LICENSE_STORE
+    license_store = getLicenseStore()
 
     license_store[str(license.id)] = license.encrypt()
     state_dict[license.license_key] = license
@@ -217,7 +270,7 @@ def addToLicenseStore(license, state_dict=None):
 def removeFromLicenseStore(license, state_dict=None):
     if state_dict is None:
         state_dict = getSharedMemoryDict(STATE_SHMEM_NAME)['dsip_license_store']
-    license_store = settings.DSIP_LICENSE_STORE
+    license_store = getLicenseStore()
 
     license_store.pop(str(license.id), None)
     state_dict.pop(license.license_key, None)
@@ -240,7 +293,78 @@ def getEnabledLicensedSettings(tags):
         if getattr(settings, name, disabled) != disabled
     }
 
-def sendLicenseNotice(subject, message, wait=True):
+def loadLicenseNotices():
+    """
+    Load the state of the license notices and resets
+
+    A missing or corrupt file is the same as no notices sent, the settings of an invalid license are then
+    only reset after another notice and the grace period
+
+    :return:    notices by license id, tags whose settings still have to be reset, notices of a reset still to be emailed
+    :rtype:     dict
+    """
+
+    try:
+        with open(NOTICES_FILE, 'r') as fp:
+            state = json.load(fp)
+        return {
+            'licenses': {
+                license_id: {
+                    'expires': datetime.fromisoformat(notice['expires']),
+                    'warned_days': None if notice['warned_days'] is None else int(notice['warned_days']),
+                    'grace_start': None if notice['grace_start'] is None else datetime.fromisoformat(notice['grace_start']),
+                    'grace_notified': bool(notice['grace_notified']),
+                } for license_id, notice in state['licenses'].items()
+            },
+            'pending_resets': [str(tag) for tag in state['pending_resets']],
+            'unsent_notices': [str(message) for message in state['unsent_notices']],
+        }
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as ex:
+        IO.logerr('could not load {}, starting over: {}'.format(NOTICES_FILE, str(ex)))
+    return {'licenses': {}, 'pending_resets': [], 'unsent_notices': []}
+
+@contextlib.contextmanager
+def updateLicenseNotices():
+    """
+    Change the state of the license notices and resets, the GUI and the daily check may do so at the same time
+
+    :return:    the current state, saved when the context is left
+    :rtype:     contextlib.AbstractContextManager[dict]
+    """
+
+    lock = os.open(os.path.dirname(NOTICES_FILE), os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = loadLicenseNotices()
+        yield state
+        try:
+            # replaced in one step, a run that is interrupted does not leave a corrupt file
+            with open(NOTICES_FILE + '.tmp', 'w', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
+                json.dump(state, fp, default=datetime.isoformat)
+            os.replace(NOTICES_FILE + '.tmp', NOTICES_FILE)
+        except OSError as ex:
+            IO.logerr('could not save {}: {}'.format(NOTICES_FILE, str(ex)))
+    finally:
+        os.close(lock)
+
+def updatePendingResets(add=(), remove=()):
+    """
+    Change the tags of removed licenses whose settings still have to be reset, the daily check finishes them
+
+    :param add:     tags to add
+    :type add:      list|tuple
+    :param remove:  tags to remove
+    :type remove:   list|tuple
+    :return:        None
+    :rtype:         None
+    """
+
+    with updateLicenseNotices() as state:
+        state['pending_resets'] = sorted(set(state['pending_resets']).union(add).difference(remove))
+
+def sendLicenseNotice(subject, message):
     """
     Log a notice about a license and email it to the addresses in DSIP_LICENSE_EMAIL
 
@@ -248,9 +372,7 @@ def sendLicenseNotice(subject, message, wait=True):
     :type subject:      str
     :param message:     text of the notice
     :type message:      str
-    :param wait:        whether to wait for the email to be sent, required when the process exits afterwards
-    :type wait:         bool
-    :return:            False if waiting for the email and it could not be sent, True otherwise
+    :return:            False if the email could not be sent, True otherwise
     :rtype:             bool
     """
 
@@ -259,10 +381,23 @@ def sendLicenseNotice(subject, message, wait=True):
     recipients = [x.strip() for x in str(getattr(settings, 'DSIP_LICENSE_EMAIL', '')).split(',') if x.strip()]
     if len(recipients) == 0:
         return True
-    if wait:
-        return sendEmail.__wrapped__(recipients, message, subject=subject)
-    sendEmail(recipients, message, subject=subject)
-    return True
+    # wait for the result, the process may exit afterwards
+    return sendEmail.__wrapped__(recipients, message, subject=subject)
+
+def sendResetNotice(message):
+    """
+    Send a notice from the list of unsent notices, it stays in the list if the email could not be sent
+
+    :param message:     text of the notice
+    :type message:      str
+    :return:            None
+    :rtype:             None
+    """
+
+    if sendLicenseNotice('dSIPRouter licensed settings disabled', message):
+        with updateLicenseNotices() as state:
+            if message in state['unsent_notices']:
+                state['unsent_notices'].remove(message)
 
 def disableLicensedSettings(updates, in_gui=False):
     """
@@ -291,22 +426,26 @@ def disableLicensedSettings(updates, in_gui=False):
     except Exception as ex:
         IO.logwarn('could not update the running GUI, the settings are loaded when it starts: {}'.format(str(ex)))
 
-    sendLicenseNotice(
-        'dSIPRouter licensed settings disabled',
-        'The following settings were disabled on {} because there is no valid license for them: {}. '
+    message = (
+        'The following settings were disabled on {} on {} because there is no valid license for them: {}. '
         'Reload Kamailio to apply the change. The configuration of the features was kept, '
-        'they can be enabled again after a valid license was added.'.format(socket.gethostname(), names),
-        wait=not in_gui
-    )
+        'they can be enabled again after a valid license was added.'
+    ).format(socket.gethostname(), datetime.now().replace(microsecond=0), names)
+    with updateLicenseNotices() as state:
+        state['unsent_notices'].append(message)
+    if in_gui:
+        thread(sendResetNotice)(message)
+    else:
+        sendResetNotice(message)
     return True
 
 def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
     """
-    Turn off the settings unlocked by a license that was removed, unless another valid license unlocks them
-    The settings are left alone if the state of the remaining licenses is not known
+    Turn off the settings unlocked by licenses that were removed, unless another valid license unlocks them
+    If the state of the remaining licenses is not known the settings are left alone until the daily check knows it
 
-    :param tags:        tags of the removed license
-    :type tags:         list|tuple
+    :param tags:        tags of the removed licenses
+    :type tags:         list|tuple|set
     :param state_dict:  the state dict to load the remaining licenses from
     :type state_dict:   dict|None
     :param in_gui:      whether the calling process is the GUI
@@ -315,10 +454,12 @@ def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
     :rtype:             bool
     """
 
-    enabled = getEnabledLicensedSettings(tags)
-    if len(enabled) == 0:
+    tags = [tag for tag in tags if len(getEnabledLicensedSettings([tag])) > 0]
+    if len(tags) == 0:
         return False
+    updatePendingResets(add=tags)
 
+    licensed_tags, error = set(), None
     try:
         if state_dict is None:
             state_dict = getSharedMemoryDict(STATE_SHMEM_NAME)['dsip_license_store']
@@ -328,7 +469,6 @@ def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
         if not {str(lc.id) for lc in remaining}.issuperset(settings.DSIP_LICENSE_STORE):
             raise ValueError('not all licenses are loaded')
 
-        licensed_tags = set()
         for lc in remaining:
             if not set(tags).isdisjoint(lc.tags):
                 # it may have been renewed since the state was loaded
@@ -337,13 +477,21 @@ def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
                 if lc.valid:
                     licensed_tags.update(lc.tags)
     except Exception as ex:
-        # the text of a request exception contains the license key
-        IO.logwarn('could not determine the state of the remaining licenses ({}), settings left enabled: {}'.format(
-            type(ex).__name__, ', '.join(sorted(enabled))
+        error = ex
+
+    # requests to the license server are logged with the license key in the URL, only setup logging after them
+    if not in_gui:
+        initSyslogLogger()
+
+    if error is not None:
+        # the text of a request exception contains the license key as well
+        IO.logwarn('could not determine the state of the remaining licenses ({}), left enabled until the daily check: {}'.format(
+            type(error).__name__, ', '.join(sorted(getEnabledLicensedSettings(tags)))
         ))
         return False
 
     updates = getEnabledLicensedSettings([tag for tag in tags if tag not in licensed_tags])
-    if len(updates) == 0:
+    if len(updates) > 0 and not disableLicensedSettings(updates, in_gui=in_gui):
         return False
-    return disableLicensedSettings(updates, in_gui=in_gui)
+    updatePendingResets(remove=tags)
+    return len(updates) > 0

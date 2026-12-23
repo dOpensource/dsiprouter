@@ -13,6 +13,7 @@ if __name__ == '__main__':
     __package__ = 'modules.api.licensemanager'
 import settings
 from shared import IO
+from util.ipc import sendSyncSettingsSignal
 from .classes import WoocommerceLicense
 from .functions import getLicenseStatus, licenseDictToStateDict, searchLicenses, addToLicenseStore, removeFromLicenseStore, \
     resetUnlicensedSettings
@@ -99,6 +100,31 @@ def cmdList(args):
 
     return 0
 
+def syncRunningGui():
+    # only signal after the last change, the GUI writes the settings it loaded back to disk
+    try:
+        sendSyncSettingsSignal()
+    except (OSError, ValueError) as ex:
+        IO.printwarn(f'could not signal dSIPRouter to load the changed licenses: {ex}')
+
+def removeLicenses(licenses, state_dict):
+    tags = set()
+    try:
+        for license in licenses:
+            license.deactivate()
+            try:
+                removeFromLicenseStore(license, state_dict=state_dict)
+            except:
+                license.activate()
+                raise
+            tags.update(license.tags)
+    finally:
+        # licenses removed before a failure are handled as well
+        if resetUnlicensedSettings(tags, state_dict=state_dict):
+            IO.printwarn('settings without a valid license were disabled, reload kamailio to apply the change')
+        if state_dict is None:
+            syncRunningGui()
+
 def cmdActivate(args):
     if len(args) != 1:
         sys.exit(unknownCmd())
@@ -121,6 +147,8 @@ def cmdActivate(args):
     except:
         license.deactivate()
         raise
+    if state_dict is None:
+        syncRunningGui()
 
     IO.printinfo('license successfully activated')
     return 0
@@ -139,22 +167,26 @@ def cmdImport(args):
     with (sys.stdin if args[0] == '-' else open(args[0], 'r')) as fp:
         license_keys = [line.strip() for line in fp]
 
-    for license_key in license_keys:
-        if dsip_runnning:
-            matches = searchLicenses(license_key=license_key)
-        else:
-            matches = searchLicenses(license_key=license_key, state_dict=state_dict)
-        if len(matches) == 0:
-            license = WoocommerceLicense(license_key=license_key)
-        else:
-            license = matches[0]
+    try:
+        for license_key in license_keys:
+            if dsip_runnning:
+                matches = searchLicenses(license_key=license_key)
+            else:
+                matches = searchLicenses(license_key=license_key, state_dict=state_dict)
+            if len(matches) == 0:
+                license = WoocommerceLicense(license_key=license_key)
+            else:
+                license = matches[0]
 
-        license.activate()
-        try:
-            addToLicenseStore(license, state_dict)
-        except:
-            license.deactivate()
-            raise
+            license.activate()
+            try:
+                addToLicenseStore(license, state_dict)
+            except:
+                license.deactivate()
+                raise
+    finally:
+        if dsip_runnning:
+            syncRunningGui()
 
     IO.printinfo('license(s) successfully activated')
     return 0
@@ -184,14 +216,7 @@ def cmdDeactivate(args):
         IO.printwarn('license(s) does not exist on this system')
         return 1
 
-    for license in result:
-        license.deactivate()
-        try:
-            removeFromLicenseStore(license, state_dict=state_dict)
-        except:
-            license.activate()
-            raise
-        resetUnlicensedSettings(license.tags, state_dict=state_dict)
+    removeLicenses(result, state_dict)
 
     IO.printinfo('license(s) successfully deactivated')
     return 0
@@ -215,14 +240,7 @@ def cmdClear(args):
         IO.printwarn('no licenses exist on this system')
         return 0
 
-    for license in result:
-        license.deactivate()
-        try:
-            removeFromLicenseStore(license, state_dict=state_dict)
-        except:
-            license.activate()
-            raise
-        resetUnlicensedSettings(license.tags, state_dict=state_dict)
+    removeLicenses(result, state_dict)
 
     IO.printinfo('all system licenses successfully deactivated')
     return 0

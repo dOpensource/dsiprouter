@@ -35,9 +35,12 @@ DSIP_STIRSHAKEN         ``STIR_SHAKEN_ENABLED``
 ===================     ========================================================================
 
 - When a license is removed the settings are turned off right away.
+  If another license could not be checked at that moment, the next daily check that can do so turns them off.
 - When a license expires the settings are turned off by the next daily check.
   If no warning was sent before it expired, a notice is sent first and the settings are turned off 7 days later.
+- When a license is not active or is associated with another machine, a notice is sent and the settings are turned off 7 days later.
 - When the license server can not be reached nothing is changed.
+  When a single license can not be loaded, the settings it may unlock are left on.
 
-A notice lists the settings that were turned off. Reload Kamailio to apply the change, the UI shows that a reload is required.
+A notice lists the settings that were turned off, the email is sent again with the next daily check if it fails. Reload Kamailio to apply the change, the UI shows that a reload is required.
 The configuration of the features (hosts, prefixes, certificates) is kept, enable them again after adding or renewing a license.
