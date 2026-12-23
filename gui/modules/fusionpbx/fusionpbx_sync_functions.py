@@ -144,10 +144,7 @@ def sync_db(source, dest):
                           (row[0], row[0]))
 
                 if kam_curs.rowcount > 0:
-                    kam_curs.execute(
-                        """SELECT AUTO_INCREMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN('domain') ORDER BY FIND_IN_SET(TABLE_NAME, 'domain')""")
-                    rows_left = kam_curs.fetchall()
-                    domain_id_list.append(str(rows_left[0][0] - 1))
+                    domain_id_list.append(str(kam_curs.lastrowid))
                 # Delete all domain_attrs for the domain first
                 kam_curs.execute("""delete from domain_attrs where did=%s""", [row[0]])
                 kam_curs.execute(

@@ -1047,15 +1047,12 @@ def addUpdateInboundMapping():
             #     return displayInboundMapping()
 
             IMap = InboundMapping(settings.FLT_INBOUND, prefix, gwlist, description)
-            inserts.append(IMap)
+            db.add(IMap)
             _sync_number_status_from_inbound_route(db, prefix, gwlist)
 
-            # find last rule in dr_rules
-            res = db.execute(
-                text("SELECT AUTO_INCREMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=:db_name AND TABLE_NAME='dr_rules'"),
-                {"db_name": settings.KAM_DB_NAME}
-            ).first()
-            ruleid = int(res[0])
+            # the forwarding rules refer to the ruleid, it is known once the rule is inserted
+            db.flush()
+            ruleid = IMap.ruleid
 
             if hardfwd_enabled:
                 # when gwgroup is set we need to create a dr_rule that maps to the gwlist of that gwgroup
@@ -1476,26 +1473,13 @@ def deleteInboundMapping():
 # TODO: add support for hard/fail forwarding
 def processInboundMappingImport(filename, override_gwgroupid, db):
     try:
-        # sql = insert(
-        #     InboundMapping
-        # ).values(
-        #     groupid=str(settings.FLT_INBOUND),
-        #     prefix=bindparam("prefix"),
-        #     gwlist=bindparam("gwlist"),
-        #     description=f'name:{bindparam("name")}',
-        # ).on_duplicate_key_update(
-        #     prefix=bindparam("prefix"),
-        #     gwlist=bindparam("gwlist"),
-        #     # description=bindparam('name', callable_=lambda name: text(f"REGEXP_REPLACE(description, '(.*?)name:[^,|$]*(.*?)', '\\1name:{name}\\2')"),
-        # )
         insert_sql = text("""
 INSERT INTO dr_rules (groupid, prefix, timerec, routeid, gwlist, description)
 VALUES (:groupid, :prefix, '', '', :gwlist, CONCAT('name:', :name))
         """)
         update_sql = text("""
-UPDATE dr_rules SET
-prefix = :prefix, gwlist = :gwlist, description = REGEXP_REPLACE(description, '(.*?)name:[^,|$]*(.*?)', CONCAT('\\\\1name:', :name, '\\\\2'))
-WHERE prefix = :prefix
+UPDATE dr_rules SET gwlist = :gwlist, description = :description
+WHERE ruleid = :ruleid
         """)
         insert_sql_args = []
         update_sql_args = []
@@ -1519,19 +1503,27 @@ WHERE prefix = :prefix
                 dids_uploaded[prefix] = {'groupid': str(settings.FLT_INBOUND), 'prefix': prefix, 'gwlist': gwlist, 'name': name}
 
         # bulk SELECT
-        select_sql = select(InboundMapping.prefix).filter(
+        select_sql = select(InboundMapping.prefix, InboundMapping.ruleid, InboundMapping.description).filter(
             (InboundMapping.groupid == settings.FLT_INBOUND) &
             (InboundMapping.prefix.in_(dids_uploaded.keys()))
         )
-        existing_dids = db.execute(select_sql).scalars().all()
-        for did in dids_uploaded:
+        existing_dids = {row.prefix: row for row in db.execute(select_sql)}
+        for did, args in dids_uploaded.items():
             if did in existing_dids:
-                update_sql_args.append(dids_uploaded[did])
+                # only the name is replaced, the other fields of the description are kept
+                fields = [f for f in existing_dids[did].description.split(',') if f and not f.startswith('name:')]
+                update_sql_args.append({
+                    'ruleid': existing_dids[did].ruleid,
+                    'gwlist': args['gwlist'],
+                    'description': ','.join([f'name:{args["name"]}', *fields])
+                })
             else:
-                insert_sql_args.append(dids_uploaded[did])
+                insert_sql_args.append(args)
 
-        db.execute(insert_sql, insert_sql_args)
-        db.execute(update_sql, update_sql_args)
+        if len(insert_sql_args) > 0:
+            db.execute(insert_sql, insert_sql_args)
+        if len(update_sql_args) > 0:
+            db.execute(update_sql, update_sql_args)
         db.commit()
 
     except sql_exceptions.SQLAlchemyError as ex:

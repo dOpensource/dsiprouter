@@ -17,20 +17,16 @@ CREATE TRIGGER insert_gwgroup2lb
   ON dr_gw_lists
   FOR EACH ROW
 BEGIN
-  DECLARE v_setid varchar(64);
+  DECLARE v_setid varchar(255);
 
-  SET @new_gwgroupid := COALESCE(NEW.id, @new_gwgroupid, (
-    SELECT auto_increment
-    FROM information_schema.tables
-    WHERE table_name = 'dr_gw_lists' AND table_schema = DATABASE()));
+  -- value of the last lb or lb_ext field, REGEXP_REPLACE() can not be used because MySQL and MariaDB differ
+  SET v_setid = SUBSTRING_INDEX(SUBSTRING_INDEX(
+    CONCAT(',', REPLACE(NEW.description, 'lb_ext:', 'lb:')), ',lb:', -1), ',', 1);
 
-  IF NEW.description REGEXP '(?:lb:|lb_ext:)([0-9]+)' THEN
-    SET v_setid = REGEXP_REPLACE(NEW.description, '.*(?:lb:|lb_ext:)([0-9]+).*', '\\1');
+  IF v_setid REGEXP '^[0-9]+$' THEN
     REPLACE INTO dsip_gwgroup2lb
-      VALUES (CAST(@new_gwgroupid AS char), CAST(v_setid AS char), DEFAULT, DEFAULT, DEFAULT);
+      VALUES (CAST(NEW.id AS char), v_setid, DEFAULT, DEFAULT, DEFAULT);
   END IF;
-
-  SET @new_gwgroupid = @new_gwgroupid + 1;
 END; //
 DELIMITER ;
 
@@ -43,16 +39,19 @@ CREATE TRIGGER update_gwgroup2lb
   FOR EACH ROW
 BEGIN
   DECLARE v_gwgroupid varchar(64) DEFAULT NULL;
-  DECLARE v_setid varchar(64) DEFAULT NULL;
+  DECLARE v_setid varchar(255) DEFAULT NULL;
 
   -- always update description changed
   IF NOT (NEW.description <=> OLD.description) THEN
     -- in case the gwgroupid changed
     SET v_gwgroupid = CAST(COALESCE(NEW.id, OLD.id) AS char);
 
+    -- value of the last lb or lb_ext field, REGEXP_REPLACE() can not be used because MySQL and MariaDB differ
+    SET v_setid = SUBSTRING_INDEX(SUBSTRING_INDEX(
+      CONCAT(',', REPLACE(NEW.description, 'lb_ext:', 'lb:')), ',lb:', -1), ',', 1);
+
     -- make sure we have a setid
-    IF NEW.description REGEXP '(?:lb:|lb_ext:)([0-9]+)' THEN
-      SET v_setid = REGEXP_REPLACE(NEW.description, '.*(?:lb:|lb_ext:)([0-9]+).*', '\\1');
+    IF v_setid REGEXP '^[0-9]+$' THEN
       INSERT INTO dsip_gwgroup2lb VALUES(v_gwgroupid, v_setid, DEFAULT, DEFAULT, DEFAULT)
                                   ON DUPLICATE KEY UPDATE setid=v_setid;
     END IF;
@@ -105,7 +104,7 @@ BEGIN
 
   SET v_gwgroupid = REPLACE(COALESCE(NEW.gwlist, OLD.gwlist), '#', '');
   SET v_description = COALESCE(NEW.description, OLD.description);
-  SET v_groupid = CAST(COALESCE(NEW.groupid, OLD.groupid) AS int);
+  SET v_groupid = COALESCE(NEW.groupid, OLD.groupid);
 
   -- only inbound routes can have load balancing associated with it
   IF (v_groupid = 9000) THEN

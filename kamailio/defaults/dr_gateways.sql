@@ -13,6 +13,7 @@ CREATE TRIGGER insert_dr_gateways
   ON dr_gateways
   FOR EACH ROW
 BEGIN
+  DECLARE v_gwid int unsigned;
 
   -- set explicit defaults
   IF (NEW.gwid = 0) THEN
@@ -22,15 +23,25 @@ BEGIN
     SET NEW.attrs = '';
   END IF;
 
-  SET @new_gwid := COALESCE(NEW.gwid, @new_gwid, (
-    SELECT auto_increment
-    FROM information_schema.tables
-    WHERE table_name = 'dr_gateways' AND table_schema = DATABASE()));
+  -- the next gwid is only looked up for the first row, the ids of all rows are reserved when the statement starts
+  -- NOW() does not change within a statement, the variables of a previous statement on this connection are outdated
+  IF NOT (@new_gwid_time <=> CAST(NOW(6) AS char)) THEN
+    -- MySQL 8+ caches auto_increment for 24 hours by default, other versions ignore the next line
+    /*!80000 SET SESSION information_schema_stats_expiry = 0; */
+    SET @new_gwid = COALESCE((
+      SELECT auto_increment
+      FROM information_schema.tables
+      WHERE table_name = 'dr_gateways' AND table_schema = DATABASE()), 1);
+    SET @new_gwid_time = CAST(NOW(6) AS char);
+  END IF;
+
+  -- if gwid is not set it is NULL in MariaDB and 0 in MySQL
+  SET v_gwid = COALESCE(NULLIF(NEW.gwid, 0), @new_gwid);
 
   -- only rewrite gwid,type part of attrs
-  SET NEW.attrs = CONCAT(CAST(@new_gwid AS char), ',', CAST(NEW.type AS char),
+  SET NEW.attrs = CONCAT(CAST(v_gwid AS char), ',', CAST(NEW.type AS char),
                          SUBSTRING(NEW.attrs, LENGTH(SUBSTRING_INDEX(NEW.attrs, ',', 2)) + 1));
-  SET @new_gwid = @new_gwid + 1;
+  SET @new_gwid = GREATEST(@new_gwid, v_gwid + 1);
 
 END;//
 DELIMITER ;
