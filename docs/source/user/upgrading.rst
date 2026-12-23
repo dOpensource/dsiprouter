@@ -53,6 +53,47 @@ Review its content and move those files back to ``/var/backups/dsiprouter`` befo
 Upgrades and reloads requested from the UI restart the services.
 A request of the same kind made less than 60 seconds after the last one is started once the 60 seconds have passed.
 
+Upgrade to 0.795
+--------------------
+
+Upgrading from version 0.78, 0.79, 0.791, 0.792, 0.793, or 0.794 to 0.795 can be done using the auto upgrade feature via the UI or CLI.
+
+To upgrade using the UI click the "Upgrade Now" button:
+
+.. image:: images/upgrade_available.png
+        :align: center
+
+Or by using the CLI:
+
+.. code-block:: bash
+
+   dsiprouter upgrade -rel 0.795
+
+What is changed depends on the installed version:
+
+- From 0.793 and 0.794 dSIPRouter is reinstalled. Kamailio is not reinstalled, its config is generated again and its database is updated.
+- From 0.79, 0.791 and 0.792 Kamailio is reinstalled as well, if it is installed. The data of its database is saved before and restored after the reinstall.
+- From 0.78 RTPEngine is reinstalled too, if it is installed, and its config is generated again.
+  An install of 0.78 that is not located in ``/opt/dsiprouter`` can not be upgraded.
+- From every version RTPEngine is also reinstalled when the installed RTPEngine is not the version this release installs for the operating system.
+
+The upgrade lists the services that have to be restarted when it is done.
+
+Before the upgrade:
+
+- Changes made by hand to ``kamailio.cfg`` are replaced, from every version. The previous files are kept in the backup of the upgrade, below ``/var/backups/dsiprouter``.
+  The profiles in ``tls.cfg`` are kept.
+- When Kamailio and the GUI are installed on different servers, upgrade the server with Kamailio first. The upgrade of the other server stops without a change otherwise.
+- The server has to be able to reach ``https://dopensource.com``, the licenses are checked again after the upgrade.
+
+After the upgrade:
+
+- TLS clients do not have to present a certificate anymore. This is also changed in the TLS profiles of uploaded certificates, unless the profile was changed by hand.
+- Carriers and carrier groups that use a hostname are resolved again every 5 minutes, see ``DNS_REFRESH_INTERVAL`` in the settings. This includes the carriers that were added before the upgrade.
+- Carriers with parameters in the address, for example ``;transport=tls``, lost these parameters when they were saved with a previous version. Edit these carriers and enter the address again.
+- STIR/SHAKEN and TransNexus are turned off when there is no valid license for them. Set ``DSIP_LICENSE_EMAIL`` to get a warning before a license expires.
+- With a MySQL server, load balancing and the ids of gateways are corrected in the database. No change is needed with MariaDB.
+
 Upgrade to 0.794
 --------------------
 
