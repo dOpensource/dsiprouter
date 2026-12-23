@@ -3,7 +3,7 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import requests, secrets, datetime, functools
+import requests, secrets, datetime, email.utils, functools
 from util.security import Credentials, AES_CTR
 
 
@@ -143,8 +143,25 @@ class WoocommerceLicense(object):
         return datetime.datetime.max
 
     @property
+    def activated(self):
+        return (self._status == 3 or self._status == 2) and self._times_activated > 0
+
+    @property
     def active(self):
-        return (self._status == 3 or self._status == 2) and self._times_activated > 0 and self.expires > datetime.datetime.now()
+        return self.activated and self.expires > datetime.datetime.now()
+
+    @property
+    def server_time(self):
+        """
+        Time of the last response from the license server, in local time
+        """
+        return self._server_time
+
+    def _setServerTime(self, res):
+        try:
+            self._server_time = email.utils.parsedate_to_datetime(res.headers['Date']).astimezone().replace(tzinfo=None)
+        except (KeyError, TypeError, ValueError):
+            self._server_time = datetime.datetime.now()
 
     @property
     def license_key(self):
@@ -188,6 +205,7 @@ class WoocommerceLicense(object):
         self._updated_at = r_json['data']["updatedAt"]
         # self._updated_by = r_json['data']["updatedBy"]
         self._tags = r_json['data']['tags']
+        self._setServerTime(res)
 
     @wcApiPropagateHttpError
     def activate(self):
@@ -207,6 +225,7 @@ class WoocommerceLicense(object):
         self._times_activated = r_json['data']['timesActivated']
         self._times_activated_max = r_json['data']['timesActivatedMax']
         self._updated_at = r_json['data']['updatedAt']
+        self._setServerTime(res)
 
         return r_json.get('success', False)
 

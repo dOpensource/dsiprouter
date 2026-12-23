@@ -35,12 +35,28 @@ DSIP_STIRSHAKEN         ``STIR_SHAKEN_ENABLED``
 ===================     ========================================================================
 
 - When a license is removed the settings are turned off right away.
-  If another license could not be checked at that moment, the next daily check that can do so turns them off.
+  If another license could not be checked at that moment, the next daily check turns them off.
 - When a license expires the settings are turned off by the next daily check.
-  If no warning was sent before it expired, a notice is sent first and the settings are turned off 7 days later.
-- When a license is not active or is associated with another machine, a notice is sent and the settings are turned off 7 days later.
-- When the license server can not be reached nothing is changed.
-  When a single license can not be loaded, the settings it may unlock are left on.
+- When a license expires without a warning, is not active anymore or can not be verified, a notice is sent first and the
+  settings are turned off 7 days later.
+- When there was no valid license on this machine before, the settings are turned off by the next daily check.
 
-A notice lists the settings that were turned off, the email is sent again with the next daily check if it fails. Reload Kamailio to apply the change, the UI shows that a reload is required.
+A notice lists the settings that were turned off, the email is sent again with the next daily check if it fails.
+The settings are turned off in the running Kamailio as well. If that fails the UI shows that a reload is required.
 The configuration of the features (hosts, prefixes, certificates) is kept, enable them again after adding or renewing a license.
+
+When Kamailio is reloaded, settings are only sent if they have a valid license or during the 7 days after a notice, even if they
+are turned on in ``settings.py``. They are sent as soon as the license is verified again.
+
+License Server
+--------------
+
+The node must be able to reach ``https://dopensource.com`` to check the licenses.
+
+- A license stays valid for 7 days after the license server confirmed it the last time.
+- After that a notice is sent, and the settings are turned off 7 days later if the license server still can not be reached.
+- If the settings were turned off, turn them on again when the license server can be reached.
+
+The last known state of the licenses is stored in ``/etc/dsiprouter/gui/license_state.json`` and belongs to a single machine.
+Without this file there is no notice and no period of 7 days until a license was verified again.
+When a node is moved or cloned, activate a license on the new machine.

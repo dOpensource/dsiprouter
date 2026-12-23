@@ -3,8 +3,8 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import contextlib, fcntl, json, os, socket
-from datetime import datetime
+import contextlib, fcntl, hashlib, hmac, json, os, socket, time
+from datetime import datetime, timedelta
 from importlib import reload
 from database import getDsipSettingsTableAsDict, updateDsipSettingsTable
 from shared import IO, updateConfig
@@ -27,9 +27,25 @@ LICENSED_SETTINGS = {
     },
 }
 
-# state of the license notices and resets
+# where the settings are found in the running configuration of Kamailio
+KAMAILIO_SETTINGS = {
+    'TRANSNEXUS_AUTHSERVICE_ENABLED': ('transnexus', 'authservice_enabled'),
+    'TRANSNEXUS_VERIFYSERVICE_ENABLED': ('transnexus', 'verifyservice_enabled'),
+    'STIR_SHAKEN_ENABLED': ('stir_shaken', 'stir_shaken_enabled'),
+}
+
+# last known state of the licenses, the notices and the resets
 # kept next to settings.py, which holds the licenses: it is owned by the dsiprouter user and survives a reboot
-NOTICES_FILE = os.path.join(os.path.dirname(settings.__file__), 'license_notices.json')
+STATE_FILE = os.path.join(os.path.dirname(settings.__file__), 'license_state.json')
+
+# how long a license is valid after the license server confirmed it, when it can not be checked again
+OFFLINE_PERIOD = timedelta(days=7)
+# time between the notice and the reset for settings that lost their license without a warning
+GRACE_PERIOD = timedelta(days=7)
+# time between two checks, the clock may be behind the license server by this much
+CHECK_INTERVAL = timedelta(days=1)
+# seconds before a reload of Kamailio asks the license server again after it could not be reached
+RETRY_INTERVAL = 60
 
 
 # must be defined here or mpexec will fail to copy the func to child procs
@@ -67,8 +83,11 @@ def getLicenseStore():
 
 def syncLicensesToGlobalState():
     state = getSharedMemoryDict(STATE_SHMEM_NAME)
-    state['dsip_license_store'] = licenseDictToStateDict(getLicenseStore())
+    license_store = getLicenseStore()
+    licenses = licenseDictToStateDict(license_store)
+    state['dsip_license_store'] = licenses
     state['license_server_unreachable'] = False
+    sendWithheldSettings(recordLicenses(licenses.values(), prune=True))
 
 # must be defined here or mpexec will fail to copy the func to child procs
 def __tryGetLicense(license_id, license):
@@ -85,25 +104,29 @@ def __tryGetLicense(license_id, license):
 def syncLoadableLicensesToGlobalState():
     """
     Refresh the licenses in the global state, a license that fails to load keeps its last known state
-    Nothing is changed if no license could be loaded, the license server is then considered unreachable
+    The global state is not changed if no license could be loaded or the GUI is not running
 
-    :return:    loaded licenses, licenses that failed by id: name of the error, last known tags or None
+    :return:    loaded licenses, name of the error by id for the licenses that failed to load
     :rtype:     tuple[list[WoocommerceLicense], dict]
     """
 
-    state = getSharedMemoryDict(STATE_SHMEM_NAME)
     results = mpexec(__tryGetLicense, getLicenseStore().items())
     loaded = [lc for _, lc, error in results if error is None]
-    known = {str(lc.id): lc for lc in state['dsip_license_store'].values()}
-    failed = {
-        license_id: (error, known[license_id].tags if license_id in known else None)
-        for license_id, _, error in results if error is not None
-    }
+    failed = {str(license_id): error for license_id, _, error in results if error is not None}
 
     if len(loaded) > 0 or len(failed) == 0:
-        kept = [known[license_id] for license_id in failed if license_id in known]
-        state['dsip_license_store'] = {lc.license_key: lc for lc in kept + loaded}
-        state['license_server_unreachable'] = False
+        try:
+            state = getSharedMemoryDict(STATE_SHMEM_NAME)
+            licenses = {str(lc.id): lc for lc in state['dsip_license_store'].values()}
+            licenses.update((str(lc.id), lc) for lc in loaded)
+            # another process may have added or removed licenses since they were loaded
+            license_store = getLicenseStore()
+            state['dsip_license_store'] = {
+                lc.license_key: lc for license_id, lc in licenses.items() if license_id in license_store
+            }
+            state['license_server_unreachable'] = False
+        except Exception as ex:
+            IO.logwarn('could not update the licenses of the running GUI: {}'.format(type(ex).__name__))
     return loaded, failed
 
 def getLicenseStatusFromStateDict(license_state, tag):
@@ -266,6 +289,7 @@ def addToLicenseStore(license, state_dict=None):
     if settings.LOAD_SETTINGS_FROM == 'db':
         updateDsipSettingsTable({'DSIP_LICENSE_STORE': license_store})
     updateConfig(settings, {'DSIP_LICENSE_STORE': license_store}, hot_reload=True)
+    sendWithheldSettings(recordLicenses([license]))
 
 def removeFromLicenseStore(license, state_dict=None):
     if state_dict is None:
@@ -277,6 +301,12 @@ def removeFromLicenseStore(license, state_dict=None):
     if settings.LOAD_SETTINGS_FROM == 'db':
         updateDsipSettingsTable({'DSIP_LICENSE_STORE': license_store})
     updateConfig(settings, {'DSIP_LICENSE_STORE': license_store}, hot_reload=True)
+    with updateLicenseState() as state:
+        state['licenses'].pop(str(license.id), None)
+        # there is no grace period for a license that was removed on purpose
+        state['grace_tags'] = [
+            tag for tag in state['grace_tags'] if tag not in license.tags or isTagLicensed(state, tag, datetime.now())
+        ]
 
 def getEnabledLicensedSettings(tags):
     """
@@ -293,61 +323,303 @@ def getEnabledLicensedSettings(tags):
         if getattr(settings, name, disabled) != disabled
     }
 
-def loadLicenseNotices():
+def signLicenseState(state):
     """
-    Load the state of the license notices and resets
+    Sign the saved state, a state from another machine or that was edited is not accepted
 
-    A missing or corrupt file is the same as no notices sent, the settings of an invalid license are then
-    only reset after another notice and the grace period
+    :param state:   state as saved
+    :type state:    str
+    :return:        signature
+    :rtype:         str
+    """
 
-    :return:    notices by license id, tags whose settings still have to be reset, notices of a reset still to be emailed
+    with open(settings.DSIP_PRIV_KEY, 'rb') as fp:
+        key = fp.read()
+    with open('/etc/machine-id', 'rb') as fp:
+        key += fp.read(WoocommerceLicense.MACHINE_ID_LEN)
+    return hmac.new(key, state.encode('utf-8'), hashlib.sha256).hexdigest()
+
+def loadLicenseState():
+    """
+    Load the last known state of the licenses, the notices and the resets
+
+    A state that is missing or not accepted is the same as no license ever verified on this machine
+    There is only a grace period for licenses that were verified
+
+    :return:    see below
     :rtype:     dict
+
+    the state contains::
+        licenses        ==  last response of the license server and the last warning sent, by license id
+        last_check      ==  time of the last response of the license server, the clock can not be set back before it
+        grace_tags      ==  license tags that had a valid license, they get a grace period when it is lost
+        grace           ==  start of the grace period and whether the notice was sent, by license tag
+                            kept until there is a valid license, there is only one grace period
+        withheld        ==  license tags whose settings are turned on but were sent to Kamailio as disabled
+        pending_resets  ==  license tags whose settings still have to be reset
+        unsent_notices  ==  notices of a reset still to be emailed
     """
+
+    def toDatetime(value):
+        return None if value is None else datetime.fromisoformat(value)
 
     try:
-        with open(NOTICES_FILE, 'r') as fp:
-            state = json.load(fp)
+        with open(STATE_FILE, 'r') as fp:
+            saved = json.load(fp)
+        if not hmac.compare_digest(saved['signature'], signLicenseState(saved['state'])):
+            raise ValueError('the signature is not valid')
+        state = json.loads(saved['state'])
         return {
             'licenses': {
-                license_id: {
-                    'expires': datetime.fromisoformat(notice['expires']),
-                    'warned_days': None if notice['warned_days'] is None else int(notice['warned_days']),
-                    'grace_start': None if notice['grace_start'] is None else datetime.fromisoformat(notice['grace_start']),
-                    'grace_notified': bool(notice['grace_notified']),
-                } for license_id, notice in state['licenses'].items()
+                license_id: dict(
+                    record, expires=toDatetime(record['expires']), verified=toDatetime(record['verified'])
+                ) for license_id, record in state['licenses'].items()
             },
-            'pending_resets': [str(tag) for tag in state['pending_resets']],
-            'unsent_notices': [str(message) for message in state['unsent_notices']],
+            'last_check': toDatetime(state['last_check']),
+            'grace_tags': state['grace_tags'],
+            'grace': {
+                tag: dict(grace, start=toDatetime(grace['start'])) for tag, grace in state['grace'].items()
+            },
+            'withheld': state['withheld'],
+            'pending_resets': state['pending_resets'],
+            'unsent_notices': state['unsent_notices'],
         }
     except FileNotFoundError:
         pass
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as ex:
-        IO.logerr('could not load {}, starting over: {}'.format(NOTICES_FILE, str(ex)))
-    return {'licenses': {}, 'pending_resets': [], 'unsent_notices': []}
+        IO.logerr('could not load {}, starting over: {}'.format(STATE_FILE, str(ex)))
+    return {
+        'licenses': {}, 'last_check': None, 'grace_tags': [], 'grace': {}, 'withheld': [], 'pending_resets': [],
+        'unsent_notices': []
+    }
 
 @contextlib.contextmanager
-def updateLicenseNotices():
+def updateLicenseState():
     """
-    Change the state of the license notices and resets, the GUI and the daily check may do so at the same time
+    Change the last known state of the licenses, the GUI and the daily check may do so at the same time
 
     :return:    the current state, saved when the context is left
     :rtype:     contextlib.AbstractContextManager[dict]
     """
 
-    lock = os.open(os.path.dirname(NOTICES_FILE), os.O_RDONLY)
+    lock = os.open(os.path.dirname(STATE_FILE), os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = loadLicenseNotices()
+        state = loadLicenseState()
         yield state
         try:
+            saved = json.dumps(state, default=datetime.isoformat)
             # replaced in one step, a run that is interrupted does not leave a corrupt file
-            with open(NOTICES_FILE + '.tmp', 'w', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
-                json.dump(state, fp, default=datetime.isoformat)
-            os.replace(NOTICES_FILE + '.tmp', NOTICES_FILE)
+            with open(STATE_FILE + '.tmp', 'w', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
+                json.dump({'state': saved, 'signature': signLicenseState(saved)}, fp)
+            os.replace(STATE_FILE + '.tmp', STATE_FILE)
         except OSError as ex:
-            IO.logerr('could not save {}: {}'.format(NOTICES_FILE, str(ex)))
+            IO.logerr('could not save {}: {}'.format(STATE_FILE, str(ex)))
     finally:
         os.close(lock)
+
+def recordLicenses(licenses, prune=False):
+    """
+    Save what the license server returned and start the grace period of the tags that lost their license
+
+    :param licenses:    licenses that were just loaded or activated
+    :type licenses:     Iterable[WoocommerceLicense]
+    :param prune:       whether to remove the state of licenses that are not stored anymore
+    :type prune:        bool
+    :return:            time of the check, from the license server if it responded
+    :rtype:             datetime
+    """
+
+    records, times = {}, []
+    for lc in licenses:
+        try:
+            records[str(lc.id)] = {
+                'tags': [str(tag) for tag in lc.tags], 'expires': lc.expires, 'activated': lc.activated,
+                'machine_match': lc.machine_match, 'verified': lc.server_time, 'warned_days': None,
+            }
+            times.append(lc.server_time)
+        except Exception as ex:
+            IO.logerr('unexpected data for the license {}: {}'.format(lc.id, type(ex).__name__))
+    now = max(times, default=None) or datetime.now()
+
+    with updateLicenseState() as state:
+        # the latest time a grace period can start, checks that were skipped do not move it
+        latest_start = {
+            tag: max([
+                start for start in (
+                    state['last_check'],
+                    *(x['verified'] + OFFLINE_PERIOD for x in state['licenses'].values() if tag in x['tags'])
+                ) if start is not None
+            ], default=now) + CHECK_INTERVAL for tag in LICENSED_SETTINGS
+        }
+
+        for license_id, record in records.items():
+            last = state['licenses'].get(license_id)
+            # a renewed license starts over
+            if last is not None and last['expires'] == record['expires']:
+                record['warned_days'] = last['warned_days']
+            state['licenses'][license_id] = record
+        if prune:
+            try:
+                # read now, another process may have changed it since the licenses were loaded
+                license_store = getLicenseStore()
+                state['licenses'] = {k: v for k, v in state['licenses'].items() if k in license_store}
+            except Exception as ex:
+                IO.logwarn('could not read the stored licenses: {}'.format(type(ex).__name__))
+        # the local clock may be wrong
+        if len(times) > 0:
+            state['last_check'] = now
+
+        for tag in LICENSED_SETTINGS:
+            if isTagLicensed(state, tag, now):
+                state['grace'].pop(tag, None)
+                state['grace_tags'] = sorted({tag, *state['grace_tags']})
+            elif tag in state['grace_tags']:
+                grace = state['grace'].setdefault(tag, {'start': latest_start[tag], 'notified': False})
+                grace['start'] = min(grace['start'], now)
+    return now
+
+def isClockBehind(state, now):
+    return state['last_check'] is not None and now < state['last_check'] - CHECK_INTERVAL
+
+def getLicenseProblem(state, record, now):
+    """
+    Describe why a license is not valid
+
+    :param state:   last known state of the licenses
+    :type state:    dict
+    :param record:  license in the state
+    :type record:   dict
+    :param now:     time of the check
+    :type now:      datetime
+    :return:        reason, to be used after the name of the license, None if the license is valid
+    :rtype:         str|None
+    """
+
+    if record['expires'] <= now:
+        return 'expired on {}'.format(record['expires'])
+    if not record['machine_match']:
+        return 'is associated with another machine'
+    if not record['activated']:
+        return 'is not active'
+    if isClockBehind(state, now) or now - record['verified'] > OFFLINE_PERIOD:
+        return 'could not be verified since {}'.format(record['verified'].replace(microsecond=0))
+    return None
+
+def isTagLicensed(state, tag, now):
+    return any(
+        getLicenseProblem(state, record, now) is None for record in state['licenses'].values() if tag in record['tags']
+    )
+
+def getGraceEnd(state, tag, now):
+    """
+    Get the end of the grace period of a license tag
+
+    :param state:   last known state of the licenses as saved, a grace period that could not be saved does not count
+    :type state:    dict
+    :param tag:     license tag without a valid license
+    :type tag:      str
+    :param now:     time of the check
+    :type now:      datetime
+    :return:        end of the grace period, None if there is none or it is over
+    :rtype:         datetime|None
+    """
+
+    if tag not in state['grace_tags'] or tag not in state['grace'] or isClockBehind(state, now):
+        return None
+    grace_end = state['grace'][tag]['start'] + GRACE_PERIOD
+    return grace_end if now < grace_end else None
+
+def sendToKamailio(values):
+    """
+    Change licensed settings in the running Kamailio, nothing else is reloaded
+
+    :param values:  names of the settings and their value
+    :type values:   dict
+    :return:        whether all settings were changed
+    :rtype:         bool
+    """
+
+    # imported here, the module uses this one
+    from modules.api.kamailio.functions import sendJsonRpcCmd
+
+    try:
+        for name, value in values.items():
+            sendJsonRpcCmd('127.0.0.1', 'cfg.sets', [*KAMAILIO_SETTINGS[name], str(value)], timeout=5)
+        return True
+    except Exception as ex:
+        IO.logwarn('could not change the settings in kamailio, a reload is required: {}'.format(str(ex)))
+        return False
+
+def sendWithheldSettings(now):
+    """
+    Turn on settings in the running Kamailio that were withheld and are licensed again
+
+    :param now:     time of the check
+    :type now:      datetime
+    :return:        None
+    :rtype:         None
+    """
+
+    if len(loadLicenseState()['withheld']) == 0:
+        return
+    with updateLicenseState() as state:
+        tags = [tag for tag in state['withheld'] if isTagLicensed(state, tag, now)]
+        state['withheld'] = [tag for tag in state['withheld'] if tag not in tags]
+
+    values = {name: getattr(settings, name) for name in getEnabledLicensedSettings(tags)}
+    if len(values) == 0:
+        return
+    IO.logwarn('settings are licensed again and sent to kamailio: {}'.format(', '.join(sorted(values))))
+    if not sendToKamailio(values):
+        try:
+            getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required'] = True
+        except Exception as ex:
+            IO.logwarn('could not update the running GUI: {}'.format(type(ex).__name__))
+
+# time of the last reload that could not reach the license server
+last_unreachable = None
+
+def getLicensedSettings():
+    """
+    Get the values of the licensed settings that may be sent to Kamailio
+
+    The last known state is used, the license server is only asked if a setting that is turned on has no valid license
+
+    :return:    names of the settings and their value, the value that turns them off if they are not licensed
+    :rtype:     dict
+    """
+
+    global last_unreachable
+
+    values = {
+        name: getattr(settings, name, disabled) for names in LICENSED_SETTINGS.values() for name, disabled in names.items()
+    }
+    tags = [tag for tag in LICENSED_SETTINGS if len(getEnabledLicensedSettings([tag])) > 0]
+
+    now = datetime.now()
+    state = loadLicenseState()
+    if not all(isTagLicensed(state, tag, now) for tag in tags):
+        licenses = []
+        if last_unreachable is None or time.monotonic() - last_unreachable > RETRY_INTERVAL:
+            try:
+                licenses, failed = syncLoadableLicensesToGlobalState()
+                last_unreachable = time.monotonic() if len(licenses) == 0 and len(failed) > 0 else None
+            except Exception as ex:
+                # the text of a request exception contains the license key
+                IO.logwarn('could not check the licenses: {}'.format(type(ex).__name__))
+        now = recordLicenses(licenses, prune=True)
+        state = loadLicenseState()
+
+    withheld = [tag for tag in tags if not isTagLicensed(state, tag, now) and getGraceEnd(state, tag, now) is None]
+    if len(withheld) > 0:
+        updates = getEnabledLicensedSettings(withheld)
+        values.update(updates)
+        IO.logwarn('settings without a valid license are not sent to kamailio: {}'.format(', '.join(sorted(updates))))
+    if withheld != state['withheld']:
+        with updateLicenseState() as state:
+            state['withheld'] = withheld
+    return values
 
 def updatePendingResets(add=(), remove=()):
     """
@@ -361,7 +633,7 @@ def updatePendingResets(add=(), remove=()):
     :rtype:         None
     """
 
-    with updateLicenseNotices() as state:
+    with updateLicenseState() as state:
         state['pending_resets'] = sorted(set(state['pending_resets']).union(add).difference(remove))
 
 def sendLicenseNotice(subject, message):
@@ -395,7 +667,7 @@ def sendResetNotice(message):
     """
 
     if sendLicenseNotice('dSIPRouter licensed settings disabled', message):
-        with updateLicenseNotices() as state:
+        with updateLicenseState() as state:
             if message in state['unsent_notices']:
                 state['unsent_notices'].remove(message)
 
@@ -411,33 +683,45 @@ def disableLicensedSettings(updates, in_gui=False):
     :rtype:             bool
     """
 
-    names = ', '.join(sorted(updates))
-
     updateConfig(settings, updates, hot_reload=True)
-    if any(getattr(settings, name) != disabled for name, disabled in updates.items()):
-        IO.logerr('could not disable the settings that are no longer licensed: {}'.format(names))
-        return False
+    failed = [name for name, disabled in updates.items() if getattr(settings, name) != disabled]
+    if len(failed) > 0:
+        IO.logerr('could not disable the settings that are no longer licensed in {}: {}'.format(
+            settings.__file__, ', '.join(sorted(failed))
+        ))
+        # they are still turned on in settings.py, send them again when they are licensed
+        with updateLicenseState() as state:
+            state['withheld'] = sorted({
+                *state['withheld'], *(tag for tag, names in LICENSED_SETTINGS.items() if not names.keys().isdisjoint(failed))
+            })
 
+    applied = sendToKamailio(updates)
     try:
-        getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required'] = True
+        if not applied:
+            getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required'] = True
         # the GUI has its own copy of the settings
         if not in_gui:
             sendSyncSettingsSignal()
     except Exception as ex:
         IO.logwarn('could not update the running GUI, the settings are loaded when it starts: {}'.format(str(ex)))
 
+    names = ', '.join(sorted(set(updates).difference(failed)))
+    if len(names) == 0:
+        return False
     message = (
-        'The following settings were disabled on {} on {} because there is no valid license for them: {}. '
-        'Reload Kamailio to apply the change. The configuration of the features was kept, '
-        'they can be enabled again after a valid license was added.'
-    ).format(socket.gethostname(), datetime.now().replace(microsecond=0), names)
-    with updateLicenseNotices() as state:
+        'The following settings were disabled on {} on {} because there is no valid license for them: {}. {}'
+        'The configuration of the features was kept, they can be enabled again after a valid license was added.'
+    ).format(
+        socket.gethostname(), datetime.now().replace(microsecond=0), names,
+        '' if applied else 'Reload Kamailio to apply the change. '
+    )
+    with updateLicenseState() as state:
         state['unsent_notices'].append(message)
     if in_gui:
         thread(sendResetNotice)(message)
     else:
         sendResetNotice(message)
-    return True
+    return len(failed) == 0
 
 def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
     """

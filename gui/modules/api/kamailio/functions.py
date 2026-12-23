@@ -9,6 +9,7 @@ if sys.path[0] != '/etc/dsiprouter/gui':
 from shared import IO
 from util.security import AES_CTR
 from modules.api.kamailio.errors import NoDispatcherSets, KamailioError
+from modules.api.licensemanager.functions import getLicensedSettings
 import settings
 
 
@@ -101,6 +102,9 @@ def reloadKamailio():
             ('127.0.0.1', 'htable.reload', ['prefix_to_route']),
         ]
 
+        # settings without a valid license are sent as disabled
+        licensed_settings = getLicensedSettings()
+
         # reload data depending on the features enabled
         features_enabled = {
             x['name'] for x in sendJsonRpcCmd('127.0.0.1', 'core.ppdefines_full') \
@@ -138,12 +142,12 @@ def reloadKamailio():
         if 'WITH_RTPENGINE' in features_enabled:
             rpc_args.append(('127.0.0.1', 'rtpengine.enable', ['all', 1]))
         if 'WITH_TRANSNEXUS' in features_enabled:
-            rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'authservice_enabled', str(settings.TRANSNEXUS_AUTHSERVICE_ENABLED)]))
+            rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'authservice_enabled', str(licensed_settings['TRANSNEXUS_AUTHSERVICE_ENABLED'])]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'authservice_host', str(settings.TRANSNEXUS_AUTHSERVICE_HOST)]))
-            rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'verifyservice_enabled', str(settings.TRANSNEXUS_VERIFYSERVICE_ENABLED)]))
+            rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'verifyservice_enabled', str(licensed_settings['TRANSNEXUS_VERIFYSERVICE_ENABLED'])]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['transnexus', 'verifyservice_host', str(settings.TRANSNEXUS_VERIFYSERVICE_HOST)]))
         if 'WITH_STIRSHAKEN' in features_enabled:
-            rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_enabled', str(settings.STIR_SHAKEN_ENABLED)]))
+            rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_enabled', str(licensed_settings['STIR_SHAKEN_ENABLED'])]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_prefix_a', str(settings.STIR_SHAKEN_PREFIX_A)]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_prefix_b', str(settings.STIR_SHAKEN_PREFIX_B)]))
             rpc_args.append(('127.0.0.1', 'cfg.sets', ['stir_shaken', 'stir_shaken_prefix_c', str(settings.STIR_SHAKEN_PREFIX_C)]))

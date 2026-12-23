@@ -42,7 +42,7 @@ from modules.api.carriergroups.functions import addUpdateCarriers, displayCarrie
 from modules.api.kamailio.functions import reloadKamailio
 from modules.api.licensemanager.classes import WoocommerceError
 from modules.api.licensemanager.functions import licenseDictToStateDict, getLicenseStatusFromStateDict, \
-    getLicenseStatus
+    getLicenseStatus, recordLicenses
 from modules.api.licensemanager.routes import license_manager
 from modules.api.outboundroutes.routes import outboundroutes
 from modules.api.auth.routes import user
@@ -2655,6 +2655,7 @@ def intializeGlobalState(**state_updates):
         # license checks are always performed on startup, not loaded from state file
         state['dsip_license_store'] = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
         state['license_server_unreachable'] = False
+        recordLicenses(state['dsip_license_store'].values(), prune=True)
     except requests.exceptions.RequestException as ex:
         IO.logerr(str(ex))
         # if we failed to contact the license server, allow startup, but warn user
