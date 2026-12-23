@@ -527,6 +527,7 @@ class Dispatcher(object):
         'KEEP_ALIVE': 8,
         'SKIP_DNS': 16
     }
+    DESTINATION_MAX_LEN = 192
 
     # TODO: setting attrs directly will be removed in the future and each possible attribute identified
     def __init__(self, setid, destination, flags=None, priority=None, attrs=None, rweight=0, signalling='proxy', media='proxy',

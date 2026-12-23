@@ -64,6 +64,10 @@ Click ADD, enter the Friendly name (optional), the IP address of the endpoint/de
 .. image:: images/add_new_carrier_details.png
  :align: center
 
+Signalling to an endpoint uses UDP unless a transport is given in its address. To use TLS or TCP, add the SIP URI ``transport`` parameter, for example ``sip:carrier.example.com:5061;transport=tls`` or ``198.51.100.10;transport=tcp``.
+The value is one of ``udp``, ``tcp``, ``tls``, ``sctp``, ``ws`` or ``wss``. If no port is given, 5061 is used for TLS (including ``sips:`` addresses) and 5060 otherwise.
+The same applies to the ``hostname`` field of an endpoint in the ``/api/v1/carriergroups`` API.
+
 Edit and click ADD again to add addtional endpoints. Click the gray X in that box to save the window and close.
 
 You should now see your added carrier with endpoints in the Carrier Group List.

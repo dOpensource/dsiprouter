@@ -28,6 +28,10 @@ RFC2396_USER_TRANSLATION = {
 RFC2396_USER_ESCAPE_REGEX = re.compile(r'%[a-fA-F0-9][a-fA-F0-9]')
 RFC1123_LABEL_REGEX = re.compile(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?')
 
+SIP_TRANSPORTS = ('udp', 'tcp', 'tls', 'sctp', 'ws', 'wss')
+# RFC 3261 paramchar, less the characters that are unsafe in our SQL and delimited fields
+SIP_PARAM_CHARS = r'(?:[a-zA-Z0-9\-_.!~*()\[\]/:&+]|%[0-9a-fA-F]{2})+'
+
 
 def ipv4Test(address):
     try:
@@ -359,6 +363,51 @@ def safeUriToHost(uri, default_port=None):
             res = '[{}]'.format(res)
         res = '{}:{}'.format(res, port)
     return res
+
+
+def safeUriToSipAddr(uri):
+    """
+    Converge on the host and port of a SIP URI, keeping its URI parameters\n
+    The port defaults to 5061 for sips or TLS transport and 5060 otherwise\n
+    A sips URI is given TLS transport, as the scheme is not part of the result
+
+    :param uri:             uri to extract address from
+    :type uri:              str
+    :return:                host:port[;param[=value]...]
+    :rtype:                 str|None
+    """
+
+    # ';' is not accepted in the userinfo, so the first one after the host starts the parameters
+    match = re.fullmatch(r'(?P<addr>(?:[^@;]*@)?[^;]*)(?:;(?P<params>.*))?', uri, re.DOTALL)
+    addr, params = match.group('addr', 'params')
+
+    parsed = {}
+    for param in (params.split(';') if params is not None else []):
+        fields = re.fullmatch(r'(?P<name>{0})(?:=(?P<value>{0}))?'.format(SIP_PARAM_CHARS), param)
+        if fields is None:
+            return None
+        name, value = fields.group('name', 'value')
+        if name.lower() == 'transport':
+            name, value = 'transport', str(value).lower()
+            if value not in SIP_TRANSPORTS:
+                return None
+        if name in parsed:
+            return None
+        parsed[name] = value
+
+    if addr[:5].lower() == 'sips:':
+        transport = parsed.get('transport', 'tls')
+        if transport == 'udp':
+            return None
+        parsed['transport'] = 'tls' if transport == 'tcp' else transport
+        default_port = 5061
+    else:
+        default_port = 5061 if parsed.get('transport') == 'tls' else 5060
+
+    res = safeUriToHost(addr, default_port=default_port)
+    if res is None:
+        return None
+    return res + ''.join(';' + (k if v is None else k + '=' + v) for k, v in parsed.items())
 
 
 def safeStripPort(address):
