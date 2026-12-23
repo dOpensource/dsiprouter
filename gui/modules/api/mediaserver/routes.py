@@ -361,7 +361,6 @@ def postExtensions():
 
         # get request data
         data = getRequestData()
-        print(data)
 
         # sanity checks
         for k, v in data.items():
@@ -436,7 +435,6 @@ def putExtensions():
 
         # get request data
         data = getRequestData()
-        print(data)
 
         # sanity checks
         for k, v in data.items():

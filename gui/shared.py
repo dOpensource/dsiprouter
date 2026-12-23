@@ -271,6 +271,9 @@ def debugException(ex=None, log_ex=True, print_ex=True, showstack=True):
     if ex is None:
         ex = exc_value
     for k, v in vars(ex).items():
+        # DB errors keep the parameters of the statement here, those contain passwords
+        if k == 'params':
+            continue
         text += "[{}]: {}\n".format(k.upper(), str(v))
 
     # determine how far we trace it back
@@ -295,6 +298,25 @@ def debugException(ex=None, log_ex=True, print_ex=True, showstack=True):
         IO.logerr(text)
     if print_ex:
         IO.printerr(text)
+
+def redactSecrets(data):
+    """
+    Replace the values of fields that hold a secret, to make request data safe to print / log
+
+    :param data:    data to redact, dicts and lists are searched recursively
+    :type data:     Any
+    :return:        copy of the data without secrets
+    :rtype:         Any
+    """
+
+    if isinstance(data, dict):
+        return {
+            k: '<redacted>' if re.search(r'pass|pwd|secret|token|key|auth$|authorization|cookie|^value$', str(k), re.IGNORECASE)
+                and not isinstance(v, dict) else redactSecrets(v) for k, v in data.items()
+        }
+    if isinstance(data, (list, tuple)):
+        return [redactSecrets(v) for v in data]
+    return data
 
 def debugEndpoint(log_out=True, print_out=True, **kwargs):
     """
@@ -333,8 +355,7 @@ def debugEndpoint(log_out=True, print_out=True, **kwargs):
         '{}: {}'.format('access_control_request_headers', str(request.access_control_request_headers).strip()),
         '{}: {}'.format('access_control_request_method', str(request.access_control_request_method).strip()),
         '{}: {}'.format('access_route', str(request.access_route).strip()),
-        '{}: {}'.format('args', str(request.args).strip()),
-        '{}: {}'.format('authorization', str(request.authorization).strip()),
+        '{}: {}'.format('args', str(redactSecrets(request.args.to_dict(flat=False))).strip()),
         '{}: {}'.format('base_url', str(request.base_url).strip()),
         '{}: {}'.format('blueprint', str(request.blueprint).strip()),
         '{}: {}'.format('cache_control', str(request.cache_control).strip()),
@@ -343,19 +364,17 @@ def debugEndpoint(log_out=True, print_out=True, **kwargs):
         '{}: {}'.format('content_length', str(request.content_length).strip()),
         '{}: {}'.format('content_md5', str(request.content_md5).strip()),
         '{}: {}'.format('content_type', str(request.content_type).strip()),
-        '{}: {}'.format('cookies', str(request.cookies).strip()),
+        '{}: {}'.format('cookies', str(list(request.cookies)).strip()),
         '{}: {}'.format('files', str(request.files).strip()),
-        '{}: {}'.format('form', str(request.form).strip()),
-        '{}: {}'.format('headers', str(request.headers).strip()),
-        '{}: {}'.format('json', str(request.get_json(force=True, silent=True)).strip()),
+        '{}: {}'.format('form', str(redactSecrets(request.form.to_dict(flat=False))).strip()),
+        '{}: {}'.format('headers', str(redactSecrets(dict(request.headers))).strip()),
+        '{}: {}'.format('json', str(redactSecrets(request.get_json(force=True, silent=True))).strip()),
         '{}: {}'.format('method', str(request.method).strip()),
-        '{}: {}'.format('query_string', str(request.query_string).strip()),
         '{}: {}'.format('referrer', str(request.referrer).strip()),
         '{}: {}'.format('remote_addr', str(request.remote_addr).strip()),
         '{}: {}'.format('remote_user', str(request.remote_user).strip()),
-        '{}: {}'.format('url', str(request.url).strip()),
         '{}: {}'.format('user_agent', str(request.user_agent).strip()),
-        '{}: {}'.format('values', str(request.values).strip()),
+        '{}: {}'.format('values', str(redactSecrets(request.values.to_dict(flat=False))).strip()),
         '{}: {}'.format('view_args', str(request.view_args).strip()),
     ))
 

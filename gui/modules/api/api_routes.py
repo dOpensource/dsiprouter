@@ -1864,6 +1864,10 @@ def updateEndpointGroups(gwgroupid=None):
             # Update FusionPBX
             # Update
             if fusionpbxenabled == 1:
+                mapping_updates = {
+                    "pbx_id": gwgroupid, "db_host": fusionpbxdbhost, "db_username": fusionpbxdbuser,
+                    "db_password": fusionpbxdbpass
+                }
                 # the stored password is only shown to admins, for other users it is kept when no new one is provided
                 if not fusionpbxdbpass and not api_has_roles(['dsip_admin']):
                     domainmapping = db.query(dSIPMultiDomainMapping).filter(
@@ -1872,11 +1876,10 @@ def updateEndpointGroups(gwgroupid=None):
                     if domainmapping is not None:
                         if fusionpbxdbhost != domainmapping.db_host:
                             raise http_exceptions.BadRequest("Database password is required to change the database host")
-                        fusionpbxdbpass = domainmapping.db_password
+                        del mapping_updates["db_password"]
                 # Update
                 if db.query(dSIPMultiDomainMapping).filter(dSIPMultiDomainMapping.pbx_id == gwgroupid).update(
-                    {"pbx_id": gwgroupid, "db_host": fusionpbxdbhost, "db_username": fusionpbxdbuser,
-                     "db_password": fusionpbxdbpass}, synchronize_session=False):
+                    mapping_updates, synchronize_session=False):
                     pass
                 else:
                     # Create new record
@@ -3857,6 +3860,8 @@ def addSetting():
         # Validate key is a valid Python identifier
         if not key.replace('_', '').isalnum() or (not key[0].isalpha() and key[0] != '_'):
             raise http_exceptions.BadRequest('Invalid key format; must be a valid Python identifier')
+        if not getAllowedSettings({key: ''}):
+            raise http_exceptions.Forbidden('This setting can not be changed here')
 
         # Update settings in the database
         update_dict = {key: value}
@@ -3887,7 +3892,10 @@ def updateSetting(key):
 
         payload = getRequestData()
         value = payload.get('value', '')
-        
+
+        if not getAllowedSettings({key: ''}):
+            raise http_exceptions.Forbidden('This setting can not be changed here')
+
         update_dict = {key: value}
 
         # Update the settings.py file and reload in memory
@@ -3912,6 +3920,9 @@ def deleteSetting(key):
     try:
         if settings.DEBUG:
             debugEndpoint()
+
+        if not getAllowedSettings({key: ''}):
+            raise http_exceptions.Forbidden('This setting can not be changed here')
 
         # Delete the setting by setting it to empty
         update_dict = {key: ''}

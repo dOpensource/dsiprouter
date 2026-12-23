@@ -671,6 +671,8 @@ def createValidEngine(uri_list):
             db_engine = create_engine(conn_uri,
                 echo=settings.DEBUG,
                 echo_pool=settings.DEBUG,
+                # the parameters contain passwords, do not add them to error messages and logs
+                hide_parameters=True,
                 pool_recycle=300,
                 pool_size=10,
                 isolation_level="READ UNCOMMITTED",

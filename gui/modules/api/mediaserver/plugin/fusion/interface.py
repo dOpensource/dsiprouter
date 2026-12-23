@@ -428,8 +428,6 @@ class extensions():
 
         query = query + " where extension_uuid = '{}'".format(self.getExtensionID(db_data['extension']))
 
-        print(query)
-        print(values)
         cur.execute(query,(values))
 
 

@@ -63,10 +63,6 @@ def login():
         existing_user = db.query(dSIPUser).filter(dSIPUser.username == (request_data['username'])).first()
 
         if existing_user:
-            print("Saved Password: ", existing_user.password)
-            print("Decrypted: ", AES_CTR.decrypt(existing_user.password))
-            print("Provided: ", request_data['password'])
-
             if str(request_data['password']) == AES_CTR.decrypt(existing_user.password):
                 if (not existing_user.token) or (datetime.datetime.now() > existing_user.token_expiration):
                     existing_user.token = uuid.uuid4()
@@ -81,20 +77,10 @@ def login():
 
                 return jsonify(response_payload), StatusCodes.HTTP_OK
             else:
-                response_payload = {
-                    "message": 'Invalid credentials',
-                    'payload': request_data
-                }
-
-                return jsonify(response_payload), StatusCodes.HTTP_UNAUTHORIZED
+                return jsonify({'message': 'Invalid credentials'}), StatusCodes.HTTP_UNAUTHORIZED
         else:
-            # If user does not exist  return an invalid credentials message
-            response_payload['data'] = {
-                "message": 'Invalid credentials',
-                'payload': request_data
-            }
-
-            return jsonify(response_payload), StatusCodes.HTTP_UNAUTHORIZED
+            # same response as for a wrong password, it must not tell whether the user exists
+            return jsonify({'message': 'Invalid credentials'}), StatusCodes.HTTP_UNAUTHORIZED
 
     except Exception as ex:
         return showApiError(ex)
@@ -124,13 +110,15 @@ def createUser():
 
         # get request data
         request_data = getRequestData()
+        # the password is not part of the response
+        user_data = {k: v for k, v in request_data.items() if k != 'password'}
 
         db = startSession()
 
         # Check for existing user
         existing_user = db.query(dSIPUser).filter(dSIPUser.username.like(request_data['username'])).all()
         if (existing_user):
-            response_payload = {'error': 'User Already Exists', 'data': request_data}
+            response_payload = {'error': 'User Already Exists', 'data': user_data}
             return jsonify(response_payload), StatusCodes.HTTP_CONFLICT
 
         # If user does not exist proceed to creat the new user
@@ -139,7 +127,7 @@ def createUser():
         # sanity checks
         response_payload['data'] = {
             "message": 'User Created Successfully',
-            'payload': request_data
+            'payload': user_data
         }
 
         return jsonify(response_payload), StatusCodes.HTTP_OK
