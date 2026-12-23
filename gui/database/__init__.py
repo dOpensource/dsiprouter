@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, MetaData, Table, Column, String, exc as sq
 from sqlalchemy.orm import registry, sessionmaker, scoped_session, validates
 from sqlalchemy.sql import text
 import settings
-from shared import IO, debugException, dictToStrFields, rowToDict, objToDict
+from shared import IO, debugException, dictToStrFields, strFieldsToDict, rowToDict, objToDict
 from util.networking import safeUriToHost, safeFormatSipUri, encodeSipUser
 from util.security import AES_CTR
 
@@ -148,6 +148,30 @@ class Address(object):
         self.tag = dictToStrFields(tag)
 
     pass
+
+
+class dSIPDNSMapping(object):
+    """
+    Schema for dsip_dns_mapping table\n
+    Maps the hostname of a carrier, or of the registration server of a carrier group, to its entries in the address table\n
+    The addr_id field is the address entry the carrier references\n
+    The addresses field lists all the address entries kept for the hostname, formatted as <address id>:<missing since>\n
+    Missing since is the time DNS stopped returning the IP address of the entry, 0 if DNS still returns it\n
+    The revision field is incremented each time the periodic refresh changes the address entries
+    """
+
+    def __init__(self, addr_id, hostname, refreshed=0):
+        self.addr_id = addr_id
+        self.hostname = hostname
+        self.setAddresses({addr_id: 0})
+        self.refreshed = refreshed
+        self.revision = 0
+
+    def setAddresses(self, addresses):
+        self.addresses = dictToStrFields(addresses)
+
+    def addressesToDict(self):
+        return {int(k): int(v) for k, v in strFieldsToDict(self.addresses).items()}
 
 
 class InboundMapping(object):
@@ -741,6 +765,7 @@ def createSessionObjects():
     dsip_hardfwd = Table('dsip_hardfwd', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
     dsip_failfwd = Table('dsip_failfwd', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
     dsip_cdrinfo = Table('dsip_cdrinfo', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
+    dsip_dns_mapping = Table('dsip_dns_mapping', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
     dsip_certificates = Table('dsip_certificates', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
     dsip_dnid_enrichment = Table('dsip_dnid_enrich_lnp', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
     dsip_user = Table('dsip_user', mapper.metadata, autoload_replace=True, autoload_with=db_engine)
@@ -809,6 +834,7 @@ def createSessionObjects():
     mapper.map_imperatively(dSIPHardFwd, dsip_hardfwd)
     mapper.map_imperatively(dSIPFailFwd, dsip_failfwd)
     mapper.map_imperatively(dSIPCDRInfo, dsip_cdrinfo)
+    mapper.map_imperatively(dSIPDNSMapping, dsip_dns_mapping)
     mapper.map_imperatively(dSIPCertificates, dsip_certificates)
     mapper.map_imperatively(dSIPDNIDEnrichment, dsip_dnid_enrichment)
     mapper.map_imperatively(dSIPUser, dsip_user)

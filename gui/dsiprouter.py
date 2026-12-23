@@ -39,6 +39,7 @@ from modules.domain.domain_routes import domains
 from modules.api.api_routes import api
 from modules.api.carriergroups.routes import carriergroups, addCarrierGroups
 from modules.api.carriergroups.functions import addUpdateCarriers, displayCarrierGroups, displayCarriers
+from modules.api.carriergroups.dns_functions import deleteAddresses
 from modules.api.kamailio.functions import reloadKamailio
 from modules.api.licensemanager.classes import WoocommerceError
 from modules.api.licensemanager.functions import licenseDictToStateDict, getLicenseStatusFromStateDict, \
@@ -493,9 +494,9 @@ def deleteCarrierGroups():
         if gwgroup_row is None:
             return displayCarrierGroups()
 
-        db.query(Address).filter(
-            Address.tag.regexp_match(f'gwgroup:{gwgroup}(,|$)')
-        ).delete(synchronize_session=False)
+        deleteAddresses(db, [
+            row.id for row in db.query(Address.id).filter(Address.tag.regexp_match(f'gwgroup:{gwgroup}(,|$)'))
+        ])
         db.query(UAC).filter(
             UAC.l_uuid == gwgroup_row.id
         ).delete(synchronize_session=False)
@@ -575,8 +576,7 @@ def deleteCarriers():
 
         # remove associated address if exists
         if 'addr_id' in gw_fields:
-            Addr = db.query(Address).filter(Address.id == gw_fields['addr_id'])
-            Addr.delete(synchronize_session=False)
+            deleteAddresses(db, [gw_fields['addr_id']])
 
         # grab any related carrier groups
         Gatewaygroups = db.execute(

@@ -77,9 +77,26 @@ Be sure to click the Reload Kamailio button to apply changes.
 
 .. image:: images/reload_button.png
  :align: center
- 
- 
- 
- 
- 
- 
+
+
+Carriers with a DNS Name
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+An endpoint, or the registration server, of a carrier group can be a DNS name instead of an IP address.
+Kamailio only accepts inbound calls from known IP addresses, so dSIPRouter resolves the DNS name and allows every IP address it returns.
+Only A records (and AAAA records when IPv6 is enabled) are used, SRV records are not.
+
+The DNS names are resolved when the carrier is saved and are refreshed in the background.
+When a refresh finds a change, Kamailio is updated automatically, it is not required to click Reload Kamailio.
+
+How often the DNS names are refreshed is set with ``DNS_REFRESH_INTERVAL`` in ``/etc/dsiprouter/gui/settings.py``.
+The value is in seconds, the default is 300 and 0 disables the refresh.
+The setting is checked once a minute, so values lower than 60 have no further effect. dSIPRouter does not have to be restarted.
+
+- New IP addresses are allowed on the first refresh that finds them.
+
+- An IP address that DNS no longer returns is still allowed for 24 hours (or 3 refreshes, if that is longer). Some providers only return a few of their IP addresses at a time, and those must not be blocked in between. To block an old IP address right away, change the carrier to another address and save it, then change it back and click Reload Kamailio.
+
+- If a DNS name can not be resolved, the IP addresses that are already known are kept.
+
+- In a cluster the nodes share the result, each DNS name is resolved by one node per refresh. Every node checks once a minute if Kamailio has to be updated.

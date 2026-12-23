@@ -20,6 +20,15 @@ modules.api.cron_functions
    :private-members:
    :special-members:
 
+modules.api.carriergroups.dns_functions
+=======================================
+
+.. automodule:: modules.api.carriergroups.dns_functions
+   :members:
+   :undoc-members:
+   :private-members:
+   :special-members:
+
 modules.cdr.cron_functions
 ==========================
 

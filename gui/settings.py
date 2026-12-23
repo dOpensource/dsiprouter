@@ -238,4 +238,9 @@ PIKE_SAMPLING_TIME_UNIT = 2
 PIKE_REQS_DENSITY_PER_UNIT = 50
 PIKE_REMOVE_LATENCY = 30
 PIKE_IPBAN_PERIOD = 300
+
+# DNS refresh settings
+# how often (in seconds) the hostnames of carriers are resolved again to update their entries in the address table
+# checked once a minute, so lower values refresh every minute, set to 0 to disable
+DNS_REFRESH_INTERVAL = 300
 ############### End Local-Only Settings ##################

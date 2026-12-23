@@ -10,7 +10,8 @@ from shared import debugException, debugEndpoint, stripDictVals, strFieldsToDict
 from database import startSession, DummySession, Gateways, Address, UAC, GatewayGroups, Dispatcher, DsipGwgroup2LB, \
     OutboundRoutes
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
-from util.networking import hostToIP, safeUriToHost, safeFormatSipUri, safeStripPort, encodeSipUser
+from util.networking import safeUriToHost, safeFormatSipUri, safeStripPort, encodeSipUser
+from modules.api.carriergroups.dns_functions import resolveCarrierHost, syncDnsAddresses, getUacAddresses, deleteAddresses
 
 
 def displayCarrierGroups(gwgroup=None):
@@ -108,7 +109,6 @@ def addUpdateCarrierGroups(data=None):
         gwgroup = form['gwgroupid']
         name = form['name']
         lb_enabled = int(form['lb_enabled']) if 'lb_enabled' in form else 0
-        new_name = form['new_name'] if 'new_name' in form else ''
         plugin_name = form['plugin_name'] if 'plugin_name' in form else ''
         authtype = form['authtype'] if 'authtype' in form else ''
         username = form['r_username'] if 'r_username' in form else ''
@@ -135,6 +135,7 @@ def addUpdateCarrierGroups(data=None):
             if len(auth_username) == 0:
                 auth_username = username
             auth_username = encodeSipUser(auth_username)
+            auth_ips = resolveCarrierHost(auth_domain)
 
         # Adding
         if len(gwgroup) <= 0:
@@ -150,23 +151,22 @@ def addUpdateCarrierGroups(data=None):
                 Addr = Address(name + "-uac", auth_domain, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
                 db.add(Uacreg)
                 db.add(Addr)
+                syncDnsAddresses(db, Addr, auth_domain, auth_ips)
 
         # Updating
         else:
+            Gwgroup = db.query(GatewayGroups).filter(GatewayGroups.id == gwgroup).first()
+            gwgroup_fields = strFieldsToDict(Gwgroup.description)
+            uac_addresses = getUacAddresses(db, gwgroup, gwgroup_fields['name'])
+
             # config form
             if len(name) > 0:
-                Gwgroup = db.query(GatewayGroups).filter(GatewayGroups.id == gwgroup).first()
-                gwgroup_fields = strFieldsToDict(Gwgroup.description)
-                old_name = gwgroup_fields['name']
                 gwgroup_fields['name'] = name
                 Gwgroup.description = dictToStrFields(gwgroup_fields)
 
-                Addr = db.query(Address).filter(
-                    Address.tag.regexp_match(f'name:{old_name}-uac(,|$)')
-                ).first()
-                if Addr is not None:
+                for Addr in uac_addresses:
                     addr_fields = strFieldsToDict(Addr.tag)
-                    addr_fields['name'] = 'name:{}-uac'.format(new_name)
+                    addr_fields['name'] = '{}-uac'.format(name)
                     Addr.tag = dictToStrFields(addr_fields)
 
             # auth form
@@ -185,17 +185,16 @@ def addUpdateCarrierGroups(data=None):
                     db.add(Uacreg)
 
                 # update address if exists, otherwise create
-                if not db.query(Address).filter(
-                    Address.tag.contains("name:{}-uac".format(name))
-                ).update({'ip_addr': auth_domain}, synchronize_session=False):
-                    Addr = Address(name + "-uac", auth_domain, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
+                if len(uac_addresses) > 0:
+                    Addr = uac_addresses[0]
+                else:
+                    Addr = Address(gwgroup_fields['name'] + "-uac", auth_domain, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
                     db.add(Addr)
+                syncDnsAddresses(db, Addr, auth_domain, auth_ips)
             else:
                 # delete uacreg and address if they exist
                 db.query(UAC).filter(UAC.l_uuid == gwgroup).delete(synchronize_session=False)
-                db.query(Address).filter(
-                    Address.tag.regexp_match(f'name:{name}-uac(,|$)')
-                ).delete(synchronize_session=False)
+                deleteAddresses(db, [Addr.id for Addr in uac_addresses])
 
         # toggle load balancing based on user input
         # TODO: this WILL be changed in the future when we refactor load balancing
@@ -397,12 +396,15 @@ def addUpdateCarriers(data=None):
         if sip_addr is None:
             raise http_exceptions.BadRequest("Endpoint hostname/address is malformed")
         host_addr = safeStripPort(sip_addr)
+        host_ips = resolveCarrierHost(host_addr)
 
         # Adding
         if len(gwid) <= 0:
+            if len(host_ips) == 0:
+                raise Exception("Endpoint hostname/address is malformed or not working:{0}".format(host_addr))
+
             if len(gwgroup) > 0:
-                host_ip = hostToIP(host_addr)
-                Addr = Address(name, host_ip, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
+                Addr = Address(name, host_addr, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
                 db.add(Addr)
                 db.flush()
 
@@ -421,8 +423,7 @@ def addUpdateCarriers(data=None):
                 dispatcher = Dispatcher(setid=gwgroup, destination=sip_addr, rweight=rweight, name=name, gwid=gwid)
                 db.add(dispatcher)
             else:
-                host_ip = hostToIP(host_addr)
-                Addr = Address(name, host_ip, 32, settings.FLT_CARRIER)
+                Addr = Address(name, host_addr, 32, settings.FLT_CARRIER)
                 db.add(Addr)
                 db.flush()
 
@@ -462,7 +463,6 @@ def addUpdateCarriers(data=None):
                 if Addr is not None:
                     address_exists = True
 
-                    Addr.ip_addr = host_addr
                     addr_fields = strFieldsToDict(Addr.tag)
                     addr_fields['name'] = name
 
@@ -483,6 +483,8 @@ def addUpdateCarriers(data=None):
 
             # gw_fields may be updated above so set after
             Gateway.description = dictToStrFields(gw_fields)
+
+        syncDnsAddresses(db, Addr, host_addr, host_ips)
 
         db.commit()
         getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required'] = True
