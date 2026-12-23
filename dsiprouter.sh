@@ -2517,6 +2517,12 @@ EOF
         esac
     fi
 
+    # sphinx releases for python before 3.13 exclude the patched docutils in their metadata, so pip can not resolve it
+    # they work with it, but on python before 3.11 they need roman, which docutils does not provide anymore
+    ${PYTHON_CMD} -m pip install --no-deps 'docutils>=0.23.1,<0.24;python_version>="3.9"' \
+        'roman;python_version>="3.9" and python_version<"3.11"' ||
+        printwarn "Could not update docutils, the documentation is generated with the installed version"
+
     # generate documentation for the GUI
     # TODO: we should fix these errors
     # TODO: we should move generated docs to DSIP_LIB_DIR to keep clean repo

@@ -30,14 +30,14 @@ EXCLUDE_DIRS=( )
 REQUIREMENTS_FILE="requirements.txt"
 # pipreqs only catches stdlib libraries
 INCLUDE_LIBS=(
-	'Jinja2==3.0.3' 'Werkzeug==2.0.2' 'itsdangerous==2.0.1' 'Flask~=2.2.0' 'docutils<0.17,>=0.12'
+	'Jinja2==3.1.6' 'Werkzeug~=2.0' 'itsdangerous==2.0.1' 'Flask~=2.2.0' 'docutils>=0.23.1;python_version>="3.13"' 'python-ldap>=3.4.5'
 	'mysqlclient' 'docker' 'sphinx' 'recommonmark' 'sphinxcontrib-httpdomain' 'sphinx-rtd-theme'
 	'pem' 'twilio' 'SQLAlchemy~=2.0' 'acme'
 )
 # excludes for conflicting libs
 EXCLUDE_LIBS=(
 	'Jinja2' 'Werkzeug' 'itsdangerous' 'Flask' 'docker_py' 'pyspark' 'acme.hello' 'MySQL-python'
-	'SQLAlchemy' 'certbot'
+	'SQLAlchemy' 'certbot' 'docutils' 'python-ldap' 'python_ldap'
 )
 
 

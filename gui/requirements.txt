@@ -7,7 +7,7 @@ cron_descriptor
 cryptography
 dnspython
 docker
-docutils<0.17,>=0.12
+docutils>=0.23.1;python_version>="3.13"
 Flask~=2.2.0
 Flask_WTF
 itsdangerous==2.0.1
@@ -23,7 +23,7 @@ pycryptodome
 pygtail
 PyMySQL
 pyOpenSSL
-python-ldap==3.4.4
+python-ldap>=3.4.5
 python_crontab
 pytz
 recommonmark
