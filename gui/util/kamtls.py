@@ -48,8 +48,9 @@ def createCustomTLSConfig(domain, ip, port, server_name_mode):
         DOMAIN_START_HEADER + '\n' + (
             '[server:{ip}:{port}]\n'
             'method = TLSv1.2+\n'
-            'verify_certificate = yes\n'
-            'require_certificate = yes\n'
+            # same as the default server profile, clients do not have to present a certificate
+            # clients that do not send a server name get the first profile of the ip and port, no matter the domain
+            'verify_client = optional_no_ca\n'
             'private_key = {certs_dir}/{domain}/dsiprouter-key.pem\n'
             'certificate = {certs_dir}/{domain}/dsiprouter-cert.pem\n'
             'ca_list = {certs_dir}/ca-list.pem\n'
