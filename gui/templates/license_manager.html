@@ -135,6 +135,18 @@
         <i class="field-icon toggle-password ti ti-eye-off" data-toggle="#add-key"></i>
       </div>
 
+      <div class="form-group">
+        <label for="add-move">
+          <input id="add-move" class="move" type="checkbox" name="move"> Move from another server
+        </label>
+        <div class="move-options hidden">
+          <p>Only select this if the other server is not used anymore. If the license can only be
+            used on one server, it stops working there.</p>
+          <input class="form-control activation-id" type="number" min="1" name="activation_id"
+                 placeholder="Activation number (only if the license is used on more than one server)">
+        </div>
+      </div>
+
       <div class="modal-footer">
         <button type="submit" id="addButton" class="btn btn-success btn-lg" style="width: 100%;"><i
             class="ti ti-circle-check"></i> Add

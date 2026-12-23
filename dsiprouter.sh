@@ -2552,12 +2552,30 @@ EOF
     fi
 }
 
+# deactivate the licenses on the license server, so they can be used on another server
+# a failure does not stop the uninstall, the licenses can still be moved to another server
+function releaseLicenses() {
+    # the licenses can not be read without the private key
+    if [[ ! -x "${PYTHON_CMD}" || ! -f "${DSIP_PRIV_KEY}" || ! -f "${DSIP_SYSTEM_CONFIG_DIR}/gui/settings.py" ]]; then
+        return 0
+    fi
+
+    printdbg "Deactivating the licenses of this server"
+    if ! licenseManager -release; then
+        printwarn "Not all licenses could be deactivated, they are still assigned to this server"
+        printwarn "To use them on another server select 'Move from another server' when you add them there"
+    fi
+}
+
 function uninstallDsiprouter() {
     cd ${DSIP_PROJECT_DIR}
 
     if [ ! -f "${DSIP_SYSTEM_CONFIG_DIR}/.dsiprouterinstalled" ]; then
         printwarn "dSIPRouter is not installed or failed during install - uninstalling anyway to be safe"
     fi
+
+    # must be done before anything the license manager needs is removed
+    releaseLicenses
 
     # stop the process
     systemctl stop dsiprouter
@@ -4425,8 +4443,8 @@ function licenseManager() {
     [[ -f "${DSIP_RUN_DIR}/machine_hardware" ]] || writeMachineHardware
 
     # the keys file is passed on stdin, the user the license manager runs as may not have access to it
-    if [[ "$1" == "-import" && -r "$2" ]] && (( $# == 2 )); then
-        withConfigOwner ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/modules/api/licensemanager/cli.py -import - <"$2"
+    if [[ "$1" == "-import" && -r "${@: -1}" ]] && (( $# > 1 )); then
+        withConfigOwner ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/modules/api/licensemanager/cli.py "${@:1:$#-1}" - <"${@: -1}"
         return $?
     fi
 
@@ -4489,7 +4507,7 @@ function usageOptions() {
         " " "-sc <key>|--session-creds=<key>]"
     printf "%-30s %s\n%-30s %s\n%-30s %s\n" \
         "licensemanager" "[-debug] -list|-retrieve <license_key or 'tag=<tag>'>|" \
-        " " "-activate <license_key>|-import <file containing keys>|" \
+        " " "-activate [-move[=<activation id>]] <license_key>|-import [-move] <file containing keys>|" \
         " " "-clear|-deactivate <license_key or 'tag=<tag>'>|" \
         " " "-check <license_key or 'tag=<tag>'>"
     printf "%-30s %s\n" \

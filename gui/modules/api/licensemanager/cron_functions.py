@@ -169,7 +169,7 @@ def loadLicenses():
 
     for delay in (*RETRY_DELAYS, None):
         try:
-            licenses, failed = syncLoadableLicensesToGlobalState()
+            licenses, failed = syncLoadableLicensesToGlobalState(claim=True)
             error = None
         except Exception as ex:
             licenses, failed, error = [], {}, type(ex).__name__

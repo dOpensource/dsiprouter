@@ -3,7 +3,7 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import contextlib, fcntl, hashlib, hmac, json, os, time
+import contextlib, fcntl, hashlib, hmac, json, os, requests, time
 from datetime import datetime, timedelta
 from importlib import reload
 from sqlalchemy import text
@@ -12,7 +12,9 @@ from shared import IO, updateConfig
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict, sendSyncSettingsSignal
 from util.notifications import sendEmail
 from util.pyasync import mpexec, thread
-from modules.api.licensemanager.classes import MachineIdentityError, WoocommerceLicense, AES_CTR, getMachineBinding, getMachineId
+from modules.api.licensemanager.classes import (
+    AES_CTR, LicenseInUseError, MachineIdentityError, WoocommerceLicense, getMachineBinding, getMachineId
+)
 from modules.api.licensemanager.notices import FEATURES, buildNotice
 from sysloginit import initSyslogLogger
 from werkzeug import exceptions as http_exceptions
@@ -105,9 +107,11 @@ def syncLicensesToGlobalState():
         ))
 
 # must be defined here or mpexec will fail to copy the func to child procs
-def __tryGetLicense(license_id, license):
+def __tryGetLicense(license_id, license, claim):
     try:
         lc = WoocommerceLicense(key_combo=license, decrypt=True)
+        if claim:
+            claimActivation(lc)
         # make sure the data can be parsed before acting on it
         lc.asDict()
         ', '.join(lc.tags)
@@ -116,30 +120,57 @@ def __tryGetLicense(license_id, license):
         # the text of a request exception contains the license key
         return license_id, None, type(ex).__name__
 
-def loadStoredLicenses():
+def claimActivation(license):
+    """
+    Get an activation for this machine, if it only has one of a previous release or lost its own and there is a free one
+    """
+
+    if not license.claimable:
+        return
+    try:
+        getMachineBinding()
+    except MachineIdentityError:
+        return
+    try:
+        license.activateHere()
+    except LicenseInUseError:
+        # another machine was faster
+        pass
+    except requests.RequestException as ex:
+        license.sync()
+        # it is tried again, unless another machine was faster
+        if license.claimable and not license.activated:
+            raise
+        IO.logwarn('could not activate the license #{} on this machine: {}'.format(license.id, type(ex).__name__))
+
+def loadStoredLicenses(claim=False):
     """
     Load the stored licenses from the license server
 
+    :param claim:   whether to get missing activations of this machine, see claimActivation()
+    :type claim:    bool
     :return:    loaded licenses, name of the error by id for the licenses that failed to load
     :rtype:     tuple[list[WoocommerceLicense], dict]
     """
 
-    results = mpexec(__tryGetLicense, getLicenseStore().items())
+    results = mpexec(__tryGetLicense, [(*x, claim) for x in getLicenseStore().items()])
     return (
         [lc for _, lc, error in results if error is None],
         {str(license_id): error for license_id, _, error in results if error is not None}
     )
 
-def syncLoadableLicensesToGlobalState():
+def syncLoadableLicensesToGlobalState(claim=False):
     """
     Refresh the licenses in the global state, a license that fails to load keeps its last known state
     The global state is not changed if no license could be loaded or the GUI is not running
 
+    :param claim:   whether to get missing activations of this machine, see claimActivation()
+    :type claim:    bool
     :return:    loaded licenses, name of the error by id for the licenses that failed to load
     :rtype:     tuple[list[WoocommerceLicense], dict]
     """
 
-    loaded, failed = loadStoredLicenses()
+    loaded, failed = loadStoredLicenses(claim=claim)
     if len(loaded) > 0 or len(failed) == 0:
         try:
             state = getSharedMemoryDict(STATE_SHMEM_NAME)
@@ -270,7 +301,7 @@ def getLicenseStatus(license_key=None, license_tag=None, state_dict=None):
     if lic is not None:
         return 3
     lic = res[0]
-    if not lic.machine_match:
+    if not lic.machine_match or lic.moved:
         return 2
     if not lic.active:
         return 1
@@ -324,13 +355,6 @@ def getLicenseWarnings():
         })
     return warnings
 
-def activateOrMoveLicense(license):
-    """
-    Activate a license on this machine, a license that was copied from another machine is moved
-    """
-
-    license.activateHere(move=str(license.id) in loadLicenseState()['copied'])
-
 def addToLicenseStore(license, state_dict=None):
     if state_dict is None:
         state_dict = getSharedMemoryDict(STATE_SHMEM_NAME)['dsip_license_store']
@@ -341,8 +365,6 @@ def addToLicenseStore(license, state_dict=None):
     if settings.LOAD_SETTINGS_FROM == 'db':
         updateDsipSettingsTable({'DSIP_LICENSE_STORE': license_store})
     updateConfig(settings, {'DSIP_LICENSE_STORE': license_store}, hot_reload=True)
-    with updateLicenseState() as state:
-        state['copied'] = [license_id for license_id in state['copied'] if license_id != str(license.id)]
     restoreLicensedFeatures(recordLicenses([license]))
 
 def removeFromLicenseStore(license, state_dict=None):
@@ -357,8 +379,6 @@ def removeFromLicenseStore(license, state_dict=None):
     updateConfig(settings, {'DSIP_LICENSE_STORE': license_store}, hot_reload=True)
     with updateLicenseState() as state:
         state['licenses'].pop(str(license.id), None)
-        if not license.machine_match:
-            state['copied'] = sorted({str(license.id), *state['copied']})
         # there is no grace period for a license that was removed on purpose, the one of another license continues
         state['grace_tags'] = [
             tag for tag in state['grace_tags'] if tag not in license.tags or isTagLicensed(state, tag, datetime.now())
@@ -501,7 +521,6 @@ def loadLicenseState():
         withheld        ==  license tags of features that are used but turned off in Kamailio
         enforced        ==  license tags of features that were turned off and the notice about it was created
         restored        ==  license tags that have a valid license again after a warning, the notice was not created yet
-        copied          ==  ids of removed licenses that were copied from another machine, they can be moved if they are added again
         pending_resets  ==  license tags whose settings still have to be reset
         unsent_notices  ==  notices of a reset still to be emailed
     """
@@ -529,7 +548,6 @@ def loadLicenseState():
             'withheld': state['withheld'],
             'enforced': state['enforced'],
             'restored': state['restored'],
-            'copied': state['copied'],
             'pending_resets': state['pending_resets'],
             # subject and text
             'unsent_notices': [list(notice) for notice in state['unsent_notices']],
@@ -540,7 +558,7 @@ def loadLicenseState():
         IO.logerr('could not load {}, starting over: {}'.format(STATE_FILE, str(ex)))
     return {
         'licenses': {}, 'last_check': None, 'grace_tags': [], 'grace': {}, 'withheld': [], 'enforced': [], 'restored': [],
-        'copied': [], 'pending_resets': [], 'unsent_notices': []
+        'pending_resets': [], 'unsent_notices': []
     }
 
 @contextlib.contextmanager
@@ -591,7 +609,7 @@ def recordLicenses(licenses, failed=None, prune=False, daily=False):
         try:
             records[str(lc.id)] = {
                 'tags': [str(tag) for tag in lc.tags], 'expires': lc.expires, 'activated': lc.activated,
-                'machine_match': lc.machine_match, 'verified': lc.server_time, 'warned_days': None,
+                'machine_match': lc.machine_match and not lc.moved, 'verified': lc.server_time, 'warned_days': None,
                 'error': None,
             }
             times.append(lc.server_time)

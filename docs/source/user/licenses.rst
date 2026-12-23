@@ -36,7 +36,7 @@ The daily check fails the first time    Warning: the features will be turned off
 These problems start the countdown:
 
 - the license server can not be reached or does not give a usable answer
-- the license was activated on another machine, see `Moving or Copying a Server`_
+- the license was moved to another machine or this server is a copy, see `Moving or Copying a Server`_
 - the license is no longer active on the license server
 - the license expired and no expiration warning was sent before
 
@@ -132,36 +132,58 @@ During a countdown it also shows the date of the enforcement.
 Moving or Copying a Server
 --------------------------
 
-A license is tied to the machine ID of the operating system and to the hardware ID of the server or VM.
-Both are checked, because a copied VM often has the same machine ID as the original.
+A license is activated for one machine. The machine is recognized by the machine ID of the operating system and the hardware ID of
+the server or VM. Both are checked, because a copied VM often has the same machine ID as the original.
 
-A license has to be activated again when a VM was cloned, was restored from a backup as a new VM, or was moved to
-new hardware. Until then the countdown of 7 days applies on the new machine. The original machine is not affected.
+**A new server replaces the old one**
 
-**The new server replaces the old one:**
+This works for a new installation, a cloned VM, a backup that was restored on a new VM, and for new hardware.
+It does not matter whether the old server still exists or the license was deactivated before.
 
-1) Shut down the old server.
+1) On the new server open System Settings -> License Manager and click Add.
 
-2) On the new server open System Settings -> License Manager and add the same license key again,
-   or run ``dsiprouter licensemanager -activate <license key>``.
+2) Enter the same license key and select "Move from another server".
 
-The features do not have to be turned off or configured again.
+On the command line run ``dsiprouter licensemanager -activate -move <license key>``, or
+``dsiprouter licensemanager -import -move <file>`` for multiple licenses.
 
-If the new server is a new installation instead of a copy, remove the license on the old server before you add it on the new one.
-If the old server is not available anymore, contact support.
+If the license is used on more than one server, a message lists the servers with a number.
+Repeat the steps with the number of the server that is not used anymore (``-move=<number>`` on the command line).
 
-**Both servers stay in use:** each server needs its own license.
+If the license can be used on more servers than it is activated on, it stays active on the old server as well, unless you enter its number.
+
+If the old server is still running, remove the license there, this does not affect the new server.
+Otherwise the old server notices with its next daily check that the license was moved and the countdown of 7 days starts there.
+A server that still has the license takes a free activation again if there is one.
+
+.. warning::
+
+   This is different if the old server runs a version before 0.795: it does not notice that the license was moved, and removing the
+   license there deactivates it on all servers. Shut the old server down, or upgrade all servers that
+   use the license and wait for their next daily check before you move it.
+   A server with version 0.795 or later that was deactivated this way activates the license again with its next daily check.
+
+On a cloned or restored VM the features do not have to be turned off or configured again.
+Until the license is moved the countdown of 7 days applies there.
+
+**Both servers stay in use**
+
+Each server needs its own license.
 
 1) On the new server add the new license key in the License Manager.
 
 2) Remove the copied license on the new server. This does not affect the original server.
 
-Do not add the old key again on the new server, a license may only be used on one server.
+**A server is removed**
+
+``dsiprouter uninstall`` deactivates the licenses of the server, they can be used on another server right away.
+To do this without uninstalling run ``dsiprouter licensemanager -clear``.
+If a server was deleted without either of them, move the license as described above.
 
 .. note::
 
-   A copy that was made before this check was introduced (version 0.795) is not recognized. Before you remove the license on such
-   a copy make sure that the original server can be reached, and add the license key there again afterwards.
+   Licenses that were activated before version 0.795 are not assigned to a machine yet. This is done by the first daily check after the
+   upgrade. If a server was copied before the upgrade, only one of them gets the license. The other one gets a warning.
 
 Moving a VM to another host without changing its hardware ID (live migration) does not affect the license.
 Some hypervisors ask whether a VM was moved or copied, choose "moved" only if the original is not used anymore.
@@ -181,6 +203,8 @@ An email that could not be sent is sent again with the next daily check.
 Technical Details
 -----------------
 
+- An activation is stored on the license server with the hostname and an ID calculated from the machine ID and the hardware ID.
+  You see them in the list of activations of the license in your account on ``https://dopensource.com``.
 - The daily check is started by cron and also works when the UI is not running.
 - Enforcement is applied to the running Kamailio. If that fails the UI shows that a reload is required.
 - When Kamailio is reloaded, a feature that is turned on in ``settings.py`` without a valid license or countdown is sent as turned off.

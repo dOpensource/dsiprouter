@@ -59,12 +59,13 @@ PROBLEMS = {
         )
     ),
     'machine': (
-        'These licenses were activated on another machine. This happens when a server or VM is copied, restored from a '
-        'backup on a new VM, or moved to new hardware:',
+        'These licenses were activated on another machine. This happens when a license is moved to another server, or when a '
+        'server or VM is copied, restored from a backup on a new VM, or moved to new hardware:',
         (
-            'If this server replaces the old one: shut the old server down, then open System Settings -> License Manager on '
-            'this server and add the same license key again.',
+            'If this server replaces the old one: open System Settings -> License Manager on this server, add the same license '
+            'key again and select "Move from another server". The license stops working on the old server.',
             'If both servers stay in use, each of them needs its own license. Buy one at {store} and add the key on this server.',
+            'If another server replaced this one, remove the license on this server.',
         )
     ),
     'expired': (

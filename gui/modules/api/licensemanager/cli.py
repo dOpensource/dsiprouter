@@ -16,7 +16,7 @@ from shared import IO
 from util.ipc import sendSyncSettingsSignal
 from .classes import WoocommerceLicense
 from .functions import getLicenseStatus, getLicenseWarnings, licenseDictToStateDict, loadStoredLicenses, searchLicenses, \
-    activateOrMoveLicense, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings
+    addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings
 
 def main():
     args = sys.argv[1:]
@@ -38,6 +38,8 @@ def main():
         sys.exit(cmdDeactivate(args))
     if sub_cmd == '-clear':
         sys.exit(cmdClear(args))
+    if sub_cmd == '-release':
+        sys.exit(cmdRelease(args))
     if sub_cmd == '-check':
         sys.exit(cmdCheck(args))
     sys.exit(unknownCmd())
@@ -112,6 +114,8 @@ def removeLicenses(licenses, state_dict):
     try:
         for license in licenses:
             released = license.release()
+            if not released and license.machine_match and license.activated:
+                IO.printwarn(f'the activation of this server for the license #{license.id} is not known, contact support to release it')
             try:
                 removeFromLicenseStore(license, state_dict=state_dict)
             except:
@@ -126,7 +130,22 @@ def removeLicenses(licenses, state_dict):
         if state_dict is None:
             syncRunningGui()
 
+def parseMoveOption(args):
+    """
+    Remove the option to move a license from the arguments: -move or -move=<activation id>
+    """
+    move, activation_id = False, None
+    for arg in [x for x in args if x == '-move' or x[:6] == '-move=']:
+        args.remove(arg)
+        move = True
+        if len(arg) > 5:
+            if not arg[6:].isdecimal():
+                sys.exit(unknownCmd())
+            activation_id = int(arg[6:])
+    return {'move': move, 'activation_id': activation_id}
+
 def cmdActivate(args):
+    move = parseMoveOption(args)
     if len(args) != 1:
         sys.exit(unknownCmd())
     key = args[0]
@@ -142,11 +161,12 @@ def cmdActivate(args):
     else:
         license = matches[0]
 
-    activateOrMoveLicense(license)
+    activated = license.activateHere(**move)
     try:
         addToLicenseStore(license, state_dict=state_dict)
     except:
-        license.deactivate()
+        if activated and len(matches) == 0:
+            license.release()
         raise
     if state_dict is None:
         syncRunningGui()
@@ -155,7 +175,8 @@ def cmdActivate(args):
     return 0
 
 def cmdImport(args):
-    if len(args) != 1:
+    move = parseMoveOption(args)
+    if len(args) != 1 or move['activation_id'] is not None:
         sys.exit(unknownCmd())
 
     dsip_runnning = isDsiprouterRunning()
@@ -179,11 +200,12 @@ def cmdImport(args):
             else:
                 license = matches[0]
 
-            activateOrMoveLicense(license)
+            activated = license.activateHere(**move)
             try:
                 addToLicenseStore(license, state_dict)
             except:
-                license.deactivate()
+                if activated and len(matches) == 0:
+                    license.release()
                 raise
     finally:
         if dsip_runnning:
@@ -244,6 +266,29 @@ def cmdClear(args):
     removeLicenses(result, state_dict)
 
     IO.printinfo('all system licenses successfully deactivated')
+    return 0
+
+def cmdRelease(args):
+    """
+    Release the licenses before dSIPRouter is uninstalled, the settings are not changed and all licenses are tried
+    """
+    if len(args) != 0:
+        sys.exit(unknownCmd())
+
+    licenses, failed = loadStoredLicenses()
+    for license in licenses:
+        try:
+            if not license.release() and license.machine_match and license.activated:
+                failed[str(license.id)] = 'the activation of this server is not known'
+        except Exception as ex:
+            failed[str(license.id)] = type(ex).__name__
+    if len(failed) > 0:
+        IO.printwarn('license(s) that could not be deactivated: {}'.format(
+            ', '.join('#{} ({})'.format(license_id, error) for license_id, error in failed.items())
+        ))
+        return 1
+    if len(licenses) > 0:
+        IO.printinfo('all system licenses successfully deactivated')
     return 0
 
 def cmdCheck(args):

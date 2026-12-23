@@ -41,7 +41,12 @@
     var payload = {
       "license_key": modal_body.find(".key").val(),
       "key_encrypted": false,
+      "move": modal_body.find(".move").is(":checked"),
     };
+    var activation_id = parseInt(modal_body.find(".activation-id").val(), 10);
+    if (payload.move && activation_id > 0) {
+      payload.activation_id = activation_id;
+    }
 
     $.ajax({
       type: "PUT",
@@ -63,7 +68,8 @@
       },
       error: function(xhr, msg, error_msg) {
         error_msg = JSON.parse(xhr.responseText)["msg"];
-        showNotification(error_msg, true);
+        // it may list the servers the license is used on
+        showNotification(error_msg, true, xhr.status === 409 ? 60000 : 10000);
       },
     })
   }
@@ -273,6 +279,8 @@
 
       // clear fields
       key.val('');
+      modal_body.find(".activation-id").val('');
+      modal_body.find(".move").prop("checked", false).trigger("change");
 
       // reset toggles
       if (key.attr("type") !== "password") {
@@ -280,6 +288,11 @@
         toggle.removeClass("ti-eye");
         toggle.addClass("ti-eye-off");
       }
+    });
+
+    // the activation is only needed to move a license
+    $('#add .move').change(function() {
+      $('#add .move-options').toggleClass('hidden', !this.checked);
     });
 
     // submit activation request to api
