@@ -3808,6 +3808,9 @@ def getSettings():
         else:
             # Get DB-backed settings
             settings_data = getDsipSettingsTableAsDict(settings.DSIP_ID)
+            # local-only setting, not part of the table
+            if hasattr(settings, 'DSIP_LICENSE_EMAIL'):
+                settings_data['DSIP_LICENSE_EMAIL'] = settings.DSIP_LICENSE_EMAIL
         
         clean_settings_data = getAllowedSettings(settings_data)  # ensure allowed settings are loaded  
     

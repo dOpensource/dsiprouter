@@ -31,9 +31,8 @@ if __name__ == '__main__':
             cleanupLeases()
             sys.exit(0)
         elif cmd == 'synclicenses':
-            from modules.api.licensemanager.functions import syncLicensesToGlobalState
-            syncLicensesToGlobalState()
-            sys.exit(0)
+            from modules.api.licensemanager.cron_functions import syncLicenses
+            sys.exit(0 if syncLicenses() else 1)
 
     elif mod == 'cdr':
         if cmd == 'sendreport' and len(args) > 0:

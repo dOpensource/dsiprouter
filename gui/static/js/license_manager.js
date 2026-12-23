@@ -98,6 +98,9 @@
 
         hideModal('#delete');
         showNotification(response.msg);
+        if (response.kamreload) {
+          reloadKamRequired(true);
+        }
 
         license_table.row(function(idx, data, node) {
           return data.license_key === license_key;

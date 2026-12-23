@@ -14,7 +14,8 @@ if __name__ == '__main__':
 import settings
 from shared import IO
 from .classes import WoocommerceLicense
-from .functions import getLicenseStatus, licenseDictToStateDict, searchLicenses, addToLicenseStore, removeFromLicenseStore
+from .functions import getLicenseStatus, licenseDictToStateDict, searchLicenses, addToLicenseStore, removeFromLicenseStore, \
+    resetUnlicensedSettings
 
 def main():
     args = sys.argv[1:]
@@ -190,6 +191,7 @@ def cmdDeactivate(args):
         except:
             license.activate()
             raise
+        resetUnlicensedSettings(license.tags, state_dict=state_dict)
 
     IO.printinfo('license(s) successfully deactivated')
     return 0
@@ -220,6 +222,7 @@ def cmdClear(args):
         except:
             license.activate()
             raise
+        resetUnlicensedSettings(license.tags, state_dict=state_dict)
 
     IO.printinfo('all system licenses successfully deactivated')
     return 0

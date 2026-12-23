@@ -3,12 +3,26 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
+import socket
 from database import updateDsipSettingsTable
-from shared import updateConfig
-from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
+from shared import IO, updateConfig
+from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict, sendSyncSettingsSignal
+from util.notifications import sendEmail
 from util.pyasync import mpexec
 from modules.api.licensemanager.classes import WoocommerceLicense, AES_CTR
 import settings
+
+
+# the settings that turn on a licensed feature and the value that turns it off again, by license tag
+LICENSED_SETTINGS = {
+    'DSIP_TRANSNEXUS': {
+        'TRANSNEXUS_AUTHSERVICE_ENABLED': 0,
+        'TRANSNEXUS_VERIFYSERVICE_ENABLED': 0,
+    },
+    'DSIP_STIRSHAKEN': {
+        'STIR_SHAKEN_ENABLED': 0,
+    },
+}
 
 
 # must be defined here or mpexec will fail to copy the func to child procs
@@ -34,8 +48,10 @@ def licenseDictToStateDict(keystore):
 
 def syncLicensesToGlobalState():
     state = getSharedMemoryDict(STATE_SHMEM_NAME)
-    state['dsip_license_store'] = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+    licenses = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+    state['dsip_license_store'] = licenses
     state['license_server_unreachable'] = False
+    return licenses
 
 def getLicenseStatusFromStateDict(license_state, tag):
     """
@@ -208,3 +224,126 @@ def removeFromLicenseStore(license, state_dict=None):
     if settings.LOAD_SETTINGS_FROM == 'db':
         updateDsipSettingsTable({'DSIP_LICENSE_STORE': license_store})
     updateConfig(settings, {'DSIP_LICENSE_STORE': license_store}, hot_reload=True)
+
+def getEnabledLicensedSettings(tags):
+    """
+    Get the settings unlocked by the license tags that are turned on
+
+    :param tags:    license tags to lookup
+    :type tags:     list|tuple
+    :return:        names of the settings and the value that turns them off
+    :rtype:         dict
+    """
+
+    return {
+        name: disabled for tag in tags for name, disabled in LICENSED_SETTINGS.get(tag, {}).items()
+        if getattr(settings, name, disabled) != disabled
+    }
+
+def sendLicenseNotice(subject, message, wait=True):
+    """
+    Log a notice about a license and email it to the addresses in DSIP_LICENSE_EMAIL
+
+    :param subject:     subject of the email
+    :type subject:      str
+    :param message:     text of the notice
+    :type message:      str
+    :param wait:        whether to wait for the email to be sent, required when the process exits afterwards
+    :type wait:         bool
+    :return:            False if waiting for the email and it could not be sent, True otherwise
+    :rtype:             bool
+    """
+
+    IO.logwarn(message)
+
+    recipients = [x.strip() for x in str(getattr(settings, 'DSIP_LICENSE_EMAIL', '')).split(',') if x.strip()]
+    if len(recipients) == 0:
+        return True
+    if wait:
+        return sendEmail.__wrapped__(recipients, message, subject=subject)
+    sendEmail(recipients, message, subject=subject)
+    return True
+
+def disableLicensedSettings(updates, in_gui=False):
+    """
+    Turn off settings that are no longer licensed, the configuration of the features is kept
+
+    :param updates:     names of the settings and the value that turns them off
+    :type updates:      dict
+    :param in_gui:      whether the calling process is the GUI
+    :type in_gui:       bool
+    :return:            whether the settings were turned off
+    :rtype:             bool
+    """
+
+    names = ', '.join(sorted(updates))
+
+    updateConfig(settings, updates, hot_reload=True)
+    if any(getattr(settings, name) != disabled for name, disabled in updates.items()):
+        IO.logerr('could not disable the settings that are no longer licensed: {}'.format(names))
+        return False
+
+    try:
+        getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required'] = True
+        # the GUI has its own copy of the settings
+        if not in_gui:
+            sendSyncSettingsSignal()
+    except Exception as ex:
+        IO.logwarn('could not update the running GUI, the settings are loaded when it starts: {}'.format(str(ex)))
+
+    sendLicenseNotice(
+        'dSIPRouter licensed settings disabled',
+        'The following settings were disabled on {} because there is no valid license for them: {}. '
+        'Reload Kamailio to apply the change. The configuration of the features was kept, '
+        'they can be enabled again after a valid license was added.'.format(socket.gethostname(), names),
+        wait=not in_gui
+    )
+    return True
+
+def resetUnlicensedSettings(tags, state_dict=None, in_gui=False):
+    """
+    Turn off the settings unlocked by a license that was removed, unless another valid license unlocks them
+    The settings are left alone if the state of the remaining licenses is not known
+
+    :param tags:        tags of the removed license
+    :type tags:         list|tuple
+    :param state_dict:  the state dict to load the remaining licenses from
+    :type state_dict:   dict|None
+    :param in_gui:      whether the calling process is the GUI
+    :type in_gui:       bool
+    :return:            whether any settings were turned off
+    :rtype:             bool
+    """
+
+    enabled = getEnabledLicensedSettings(tags)
+    if len(enabled) == 0:
+        return False
+
+    try:
+        if state_dict is None:
+            state_dict = getSharedMemoryDict(STATE_SHMEM_NAME)['dsip_license_store']
+        remaining = list(state_dict.values())
+
+        # licenses are missing from the state when the license server was unreachable on startup
+        if not {str(lc.id) for lc in remaining}.issuperset(settings.DSIP_LICENSE_STORE):
+            raise ValueError('not all licenses are loaded')
+
+        licensed_tags = set()
+        for lc in remaining:
+            if not set(tags).isdisjoint(lc.tags):
+                # it may have been renewed since the state was loaded
+                if not lc.valid:
+                    lc.sync()
+                if lc.valid:
+                    licensed_tags.update(lc.tags)
+    except Exception as ex:
+        # the text of a request exception contains the license key
+        IO.logwarn('could not determine the state of the remaining licenses ({}), settings left enabled: {}'.format(
+            type(ex).__name__, ', '.join(sorted(enabled))
+        ))
+        return False
+
+    updates = getEnabledLicensedSettings([tag for tag in tags if tag not in licensed_tags])
+    if len(updates) == 0:
+        return False
+    return disableLicensedSettings(updates, in_gui=in_gui)

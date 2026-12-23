@@ -9,7 +9,7 @@ from shared import debugEndpoint, debugException, StatusCodes, getRequestData, u
 from modules.api.api_functions import showApiError, api_security
 from modules.api.licensemanager.classes import WoocommerceLicense, WoocommerceError
 from modules.api.licensemanager.functions import (
-    searchLicenses, addToLicenseStore, removeFromLicenseStore, syncLicensesToGlobalState
+    searchLicenses, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings, syncLicensesToGlobalState
 )
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 import settings
@@ -405,7 +405,9 @@ def deactivateLicense():
 
         lc.deactivate()
         removeFromLicenseStore(lc)
+        resetUnlicensedSettings(lc.tags, in_gui=True)
 
+        response_payload['kamreload'] = getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required']
         response_payload['msg'] = 'deactivation succeeded'
         return jsonify(response_payload), StatusCodes.HTTP_OK
 
