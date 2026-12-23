@@ -53,6 +53,49 @@ Review its content and move those files back to ``/var/backups/dsiprouter`` befo
 Upgrades and reloads requested from the UI restart the services.
 A request of the same kind made less than 60 seconds after the last one is started once the 60 seconds have passed.
 
+Upgrade to 0.795
+--------------------
+
+Upgrading from version 0.79, 0.791, 0.792, 0.793, or 0.794 to 0.795 can be done using the auto upgrade feature via the UI or CLI.
+Version 0.78 can not be upgraded to 0.795 directly, upgrade to 0.794 first.
+
+To upgrade using the UI click the "Upgrade Now" button:
+
+.. image:: images/upgrade_available.png
+        :align: center
+
+Or by using the CLI:
+
+.. code-block:: bash
+
+   dsiprouter upgrade -rel 0.795
+
+What is changed depends on the installed version:
+
+- From 0.793 and 0.794 dSIPRouter is reinstalled. Kamailio is not reinstalled, its config is generated again and its database is updated.
+- From 0.79, 0.791 and 0.792 Kamailio is reinstalled as well, if it is installed. The data of its database is saved before and restored after the reinstall.
+- From every version RTPEngine is also reinstalled, if it is installed, when the installed RTPEngine is not the version this release installs for the operating system.
+
+The upgrade lists the services that have to be restarted when it is done.
+
+Before the upgrade:
+
+- Changes made by hand to ``kamailio.cfg`` are replaced, from every version. The previous files are kept in the backup of the upgrade, below ``/var/backups/dsiprouter``.
+  The profiles in ``tls.cfg`` are kept.
+- When Kamailio and the GUI are installed on different servers, upgrade the server with Kamailio first. The upgrade of the other server stops without a change otherwise.
+- The server has to be able to reach ``https://dopensource.com`` every day. The licenses are checked daily, licensed features are turned off when a license can not be confirmed for 7 days.
+- Make sure there is a valid license for each licensed feature that is used, this includes Microsoft Teams. In a cluster each node needs its own licenses.
+
+After the upgrade:
+
+- TLS clients do not have to present a certificate anymore. This is also changed in the TLS profiles of uploaded certificates, unless the profile was changed by hand.
+- Carriers and carrier groups that use a hostname are resolved again every 5 minutes, see ``DNS_REFRESH_INTERVAL`` in the settings. This includes the carriers that were added before the upgrade.
+- Carriers with parameters in the address, for example ``;transport=tls``, lost these parameters when they were saved with a previous version. Edit these carriers and enter the address again.
+- The first daily check after the upgrade assigns the licenses to the server. When a license is used on more than one server, upgrade all of them
+  and wait for their next daily check before you move the license. Servers with a previous version do not notice that a license was moved.
+- Set ``DSIP_LICENSE_EMAIL`` in the settings to get the license warnings by email. When it is empty they are only written to the system log and shown in the UI.
+- With a MySQL server, load balancing and the ids of gateways are corrected in the database. No change is needed with MariaDB.
+
 Upgrade to 0.794
 --------------------
 
