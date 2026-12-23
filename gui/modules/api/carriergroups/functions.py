@@ -11,7 +11,8 @@ from database import startSession, DummySession, Gateways, Address, UAC, Gateway
     OutboundRoutes
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 from util.networking import safeUriToHost, safeFormatSipUri, safeStripPort, encodeSipUser
-from modules.api.carriergroups.dns_functions import resolveCarrierHost, syncDnsAddresses, getUacAddresses, deleteAddresses
+from modules.api.carriergroups.dns_functions import resolveCarrierHost, syncDnsAddresses, getUacAddresses, \
+    deleteOldUacAddresses, deleteAddresses
 
 
 def displayCarrierGroups(gwgroup=None):
@@ -191,6 +192,7 @@ def addUpdateCarrierGroups(data=None):
                     Addr = Address(gwgroup_fields['name'] + "-uac", auth_domain, 32, settings.FLT_CARRIER, gwgroup=gwgroup)
                     db.add(Addr)
                 syncDnsAddresses(db, Addr, auth_domain, auth_ips)
+                deleteOldUacAddresses(db, Addr, uac_addresses)
             else:
                 # delete uacreg and address if they exist
                 db.query(UAC).filter(UAC.l_uuid == gwgroup).delete(synchronize_session=False)

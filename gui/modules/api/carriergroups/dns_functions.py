@@ -1,4 +1,4 @@
-import fcntl, json, re, sys
+import fcntl, io, json, re, requests, sys
 from time import time
 from sqlalchemy import exc as sql_exceptions
 # make sure the generated source files are imported instead of the template ones
@@ -54,10 +54,85 @@ def getUacAddresses(db, gwgroup, name):
     Get the address entries of the registration server of a carrier group, the first one is the primary entry
     """
 
-    return db.query(Address).filter(Address.tag.in_(getUacTags(gwgroup, name))).order_by(Address.id).all()
+    return db.query(Address).filter(
+        Address.tag.in_(getUacTags(gwgroup, name)), Address.id.notin_(getGatewayHosts(db))
+    ).order_by(Address.id).all()
 
 
-def updateMappedAddresses(db, Addr, mapping, ips):
+def getGatewayHosts(db):
+    """
+    Get the hosts of the carriers by the id of their primary address entry
+    """
+
+    hosts = {}
+    for gateway in db.query(Gateways.address, Gateways.description).filter(Gateways.type == settings.FLT_CARRIER):
+        match = re.search(r'(?:^|,)addr_id:([0-9]+)(?:,|$)', gateway.description)
+        if match is not None:
+            hosts[int(match.group(1))] = safeUriToHost(gateway.address)
+    return hosts
+
+
+def getCarrierHosts(db):
+    """
+    Get the hostnames of the carriers and registration servers by the id of their primary address entry
+
+    :param db:      DB session
+    :type db:       Session
+    :return:        hostname in lower case, None if an IP address is used instead
+    :rtype:         dict
+    """
+
+    hosts = getGatewayHosts(db)
+    uac_ids = {
+        entry.tag: entry.id for entry in db.query(Address.id, Address.tag).filter(
+            Address.grp == settings.FLT_CARRIER, Address.tag.contains('-uac,gwgroup:'), Address.id.notin_(hosts)
+        ).order_by(Address.id.desc())
+    }
+    registrations = db.query(UAC.r_domain, GatewayGroups.id, GatewayGroups.description).join(
+        GatewayGroups, GatewayGroups.id == UAC.l_uuid
+    )
+    for registration in registrations:
+        match = re.search(r'(?:^|,)name:([^,]*)', registration.description)
+        if match is None:
+            continue
+        address_ids = [uac_ids[tag] for tag in getUacTags(registration.id, match.group(1)) if tag in uac_ids]
+        if len(address_ids) > 0:
+            hosts[min(address_ids)] = safeUriToHost(registration.r_domain)
+
+    return {k: None if v is None or isValidIP(v) else v.lower() for k, v in hosts.items()}
+
+
+def getMappedEntries(db, mapping, tags=None):
+    """
+    Get the entries that were added for the additional IP addresses of a hostname\n
+    The ids may be used by something else after a DB backup without the mappings is restored, those entries are skipped
+
+    :param db:          DB session
+    :type db:           Session
+    :param mapping:     DNS mapping of the primary entry
+    :type mapping:      dSIPDNSMapping
+    :param tags:        tags the entries can have, None if the primary entry no longer exists
+    :type tags:         list|None
+    :return:            address entries without the primary entry
+    :rtype:             list
+    """
+
+    address_ids = mapping.addressesToDict().keys() - {mapping.addr_id}
+    if len(address_ids) == 0:
+        return []
+
+    address_ids -= getCarrierHosts(db).keys()
+    if tags is None:
+        for other in db.query(dSIPDNSMapping).filter(dSIPDNSMapping.id != mapping.id):
+            address_ids -= other.addressesToDict().keys()
+
+    entries = db.query(Address).filter(Address.id.in_(address_ids), Address.grp == settings.FLT_CARRIER)
+    if tags is not None:
+        entries = entries.filter(Address.tag.in_(tags))
+    return entries.order_by(Address.id).all()
+
+
+def updateMappedAddresses(db, Addr, mapping, ips, old_tag=None):
     """
     Update the address entries of a hostname to match the IP addresses it resolved to\n
     No entry is removed if the lookup failed, or if DNS did not return any IP address of the same version (IPv4 / IPv6)\n
@@ -71,6 +146,8 @@ def updateMappedAddresses(db, Addr, mapping, ips):
     :type mapping:      dSIPDNSMapping
     :param ips:         IP addresses the hostname resolved to
     :type ips:          list
+    :param old_tag:     tag of the primary entry before the carrier was updated
+    :type old_tag:      str|None
     :return:            whether the IP addresses changed
     :rtype:             bool
     """
@@ -78,7 +155,7 @@ def updateMappedAddresses(db, Addr, mapping, ips):
     now = int(time())
     retention = max(DNS_RETENTION, 3 * getRefreshInterval())
     addresses = mapping.addressesToDict()
-    entries = db.query(Address).filter(Address.id.in_(addresses)).order_by(Address.id).all()
+    entries = [Addr, *getMappedEntries(db, mapping, [Addr.tag, old_tag or Addr.tag])]
 
     # kamailio uses the same group and tag no matter which IP address the carrier sends from
     for entry in entries:
@@ -151,14 +228,15 @@ def syncDnsAddresses(db, Addr, host, ips):
     """
 
     # the address entry is always locked before its mapping, otherwise this could deadlock with the periodic refresh
+    with db.no_autoflush:
+        old_tag = db.query(Address.tag).filter(Address.id == Addr.id).with_for_update().scalar()
     db.flush()
     db.refresh(Addr, with_for_update=True)
     mapping = db.query(dSIPDNSMapping).filter(dSIPDNSMapping.addr_id == Addr.id).with_for_update().first()
 
-    if mapping is not None and mapping.hostname.lower() != host.lower():
-        db.query(Address).filter(
-            Address.id.in_(mapping.addressesToDict()), Address.id != Addr.id
-        ).delete(synchronize_session=False)
+    if mapping is not None and mapping.hostname != host.lower():
+        for entry in getMappedEntries(db, mapping, [Addr.tag, old_tag]):
+            db.delete(entry)
         db.delete(mapping)
         db.flush()
         mapping = None
@@ -168,11 +246,11 @@ def syncDnsAddresses(db, Addr, host, ips):
         Addr.mask = 128 if ':' in host else min(Addr.mask, 32)
         if isValidIP(host):
             return
-        mapping = dSIPDNSMapping(Addr.id, host)
+        mapping = dSIPDNSMapping(Addr.id, host.lower())
         db.add(mapping)
 
     mapping.refreshed = int(time()) if len(ips) > 0 else 0
-    updateMappedAddresses(db, Addr, mapping, ips)
+    updateMappedAddresses(db, Addr, mapping, ips, old_tag)
 
 
 def deleteAddresses(db, address_ids):
@@ -192,55 +270,79 @@ def deleteAddresses(db, address_ids):
         return
 
     # lock the entries first so the periodic refresh can not add to them while they are deleted
-    db.query(Address.id).filter(Address.id.in_(address_ids)).with_for_update().all()
+    tags = {
+        row.id: row.tag for row in db.query(Address.id, Address.tag).filter(Address.id.in_(address_ids)).with_for_update()
+    }
     mappings = db.query(dSIPDNSMapping).filter(dSIPDNSMapping.addr_id.in_(address_ids)).with_for_update().all()
-    mapped_ids = [address_id for mapping in mappings for address_id in mapping.addressesToDict()]
+    mapped_ids = [
+        entry.id for mapping in mappings
+        for entry in getMappedEntries(db, mapping, [tags[mapping.addr_id]] if mapping.addr_id in tags else None)
+    ]
 
     db.query(Address).filter(Address.id.in_([*address_ids, *mapped_ids])).delete(synchronize_session=False)
     db.query(dSIPDNSMapping).filter(dSIPDNSMapping.addr_id.in_(address_ids)).delete(synchronize_session=False)
 
 
+def deleteOldUacAddresses(db, Addr, uac_addresses):
+    """
+    Delete the address entries that previous releases left behind each time the carrier group was updated
+
+    :param db:              DB session
+    :type db:               Session
+    :param Addr:            primary address entry of the registration server
+    :type Addr:             Address
+    :param uac_addresses:   address entries from getUacAddresses()
+    :type uac_addresses:    list
+    :return:                None
+    :rtype:                 None
+    """
+
+    mapping = db.query(dSIPDNSMapping).filter(dSIPDNSMapping.addr_id == Addr.id).first()
+    current_ids = mapping.addressesToDict() if mapping is not None else {Addr.id: 0}
+    deleteAddresses(db, [entry.id for entry in uac_addresses if entry.id not in current_ids])
+
+
 def updateMappings(db):
     """
-    Add the mappings missing for existing carriers and remove the ones whose address entry no longer exists
+    Make the mappings match the hostnames of the existing carriers\n
+    A mapping can be missing (carriers created by previous releases) or outdated (the DB was changed or restored)
     """
 
-    orphaned = db.query(dSIPDNSMapping.addr_id).outerjoin(
-        Address, Address.id == dSIPDNSMapping.addr_id
-    ).filter(Address.id.is_(None)).all()
-    deleteAddresses(db, [row.addr_id for row in orphaned])
+    # a change that is still in progress may be rolled back, so only committed changes are looked at
+    db.connection(execution_options={'isolation_level': 'READ COMMITTED'})
 
-    hosts = {}
-    for gateway in db.query(Gateways.address, Gateways.description).filter(Gateways.type == settings.FLT_CARRIER):
-        match = re.search(r'(?:^|,)addr_id:([0-9]+)(?:,|$)', gateway.description)
-        if match is not None:
-            hosts[int(match.group(1))] = safeUriToHost(gateway.address)
+    hosts = getCarrierHosts(db)
+    hostnames = {row.addr_id: row.hostname for row in db.query(dSIPDNSMapping.addr_id, dSIPDNSMapping.hostname)}
+    existing_ids = {row.id for row in db.query(Address.id).filter(Address.id.in_(hostnames))}
+    address_ids = [
+        address_id for address_id in hosts.keys() | hostnames.keys()
+        if hosts.get(address_id) != hostnames.get(address_id) or address_id in hostnames.keys() - existing_ids
+    ]
+    if len(address_ids) == 0:
+        db.commit()
+        return
 
-    uac_ids = {
-        entry.tag: entry.id for entry in db.query(Address.id, Address.tag).filter(
-            Address.grp == settings.FLT_CARRIER, Address.tag.contains('-uac,gwgroup:')
-        ).order_by(Address.id.desc())
-    }
-    registrations = db.query(UAC.r_domain, GatewayGroups.id, GatewayGroups.description).join(
-        GatewayGroups, GatewayGroups.id == UAC.l_uuid
-    )
-    for registration in registrations:
-        match = re.search(r'(?:^|,)name:([^,]*)', registration.description)
-        if match is None:
-            continue
-        address_ids = [uac_ids[tag] for tag in getUacTags(registration.id, match.group(1)) if tag in uac_ids]
-        if len(address_ids) > 0:
-            hosts[min(address_ids)] = safeUriToHost(registration.r_domain)
+    # the carriers may have been changed before the lock was acquired, so their hosts are looked up again
+    entries = {Addr.id: Addr for Addr in db.query(Address).filter(Address.id.in_(address_ids)).with_for_update()}
+    hosts = getCarrierHosts(db)
+    for address_id in address_ids:
+        Addr = entries.get(address_id)
+        host = hosts.get(address_id) if Addr is not None else None
+        mapping = db.query(dSIPDNSMapping).filter(dSIPDNSMapping.addr_id == address_id).with_for_update().first()
 
-    mapped_ids = {row.addr_id for row in db.query(dSIPDNSMapping.addr_id)}
-    hosts = {k: v for k, v in hosts.items() if k not in mapped_ids and v is not None and not isValidIP(v)}
-    for Addr in db.query(Address).filter(Address.id.in_(hosts)).with_for_update().all():
+        if mapping is not None and mapping.hostname != host:
+            # the primary entry is not deleted, it is still used by the carrier or by something else
+            for entry in getMappedEntries(db, mapping, None if Addr is None else [Addr.tag]):
+                db.delete(entry)
+            db.delete(mapping)
+            db.flush()
+            mapping = None
+
         # a subnet was entered on purpose, the IP addresses from DNS would not cover it
-        if isValidIP(Addr.ip_addr) and Addr.mask != getFullMask(Addr.ip_addr):
-            continue
-        # a carrier that was updated in the meantime already has a mapping
-        if db.query(dSIPDNSMapping.id).filter(dSIPDNSMapping.addr_id == Addr.id).first() is None:
-            db.add(dSIPDNSMapping(Addr.id, hosts[Addr.id]))
+        if mapping is None and host is not None and not (
+            isValidIP(Addr.ip_addr) and Addr.mask != getFullMask(Addr.ip_addr)
+        ):
+            db.add(dSIPDNSMapping(address_id, host))
     db.commit()
 
 
@@ -325,7 +427,11 @@ def reloadAddresses(db, state_file):
     if revisions.items() <= loaded.items():
         return
 
-    sendJsonRpcCmd('127.0.0.1', 'permissions.addressReload')
+    try:
+        sendJsonRpcCmd('127.0.0.1', 'permissions.addressReload')
+    except requests.exceptions.ConnectionError:
+        # kamailio is not running, it loads the address table when it is started
+        return
 
     state_file.seek(0)
     state_file.truncate()
@@ -339,22 +445,27 @@ def refreshDnsAddresses():
     """
 
     db = DummySession()
+    state_file = None
 
     try:
-        with open(DNS_STATE_FILE, 'a+') as state_file:
-            try:
-                fcntl.flock(state_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                # the previous run is still waiting on DNS
-                return
+        try:
+            state_file = open(DNS_STATE_FILE, 'a+')
+            fcntl.flock(state_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            # the directory is created when the service starts, without it the loaded revisions are not known
+            # so the address table is reloaded on every run
+            state_file = io.StringIO()
+        except BlockingIOError:
+            # the previous run is still waiting on DNS
+            return
 
-            db = startSession()
+        db = startSession()
 
-            interval = getRefreshInterval()
-            if interval > 0:
-                updateMappings(db)
-                refreshMappings(db, interval)
-            reloadAddresses(db, state_file)
+        interval = getRefreshInterval()
+        if interval > 0:
+            updateMappings(db)
+            refreshMappings(db, interval)
+        reloadAddresses(db, state_file)
 
     except Exception as ex:
         debugException(ex)
@@ -362,3 +473,5 @@ def refreshDnsAddresses():
         db.flush()
     finally:
         db.close()
+        if state_file is not None:
+            state_file.close()
