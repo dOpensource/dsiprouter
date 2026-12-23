@@ -2552,12 +2552,30 @@ EOF
     fi
 }
 
+# deactivate the licenses on the license server, so they can be used on another server
+# a failure does not stop the uninstall, the licenses can still be moved to another server
+function releaseLicenses() {
+    # the licenses can not be read without the private key
+    if [[ ! -x "${PYTHON_CMD}" || ! -f "${DSIP_PRIV_KEY}" || ! -f "${DSIP_SYSTEM_CONFIG_DIR}/gui/settings.py" ]]; then
+        return 0
+    fi
+
+    printdbg "Deactivating the licenses of this server"
+    if ! licenseManager -release; then
+        printwarn "Not all licenses could be deactivated, they are still assigned to this server"
+        printwarn "To use them on another server select 'Move from another server' when you add them there"
+    fi
+}
+
 function uninstallDsiprouter() {
     cd ${DSIP_PROJECT_DIR}
 
     if [ ! -f "${DSIP_SYSTEM_CONFIG_DIR}/.dsiprouterinstalled" ]; then
         printwarn "dSIPRouter is not installed or failed during install - uninstalling anyway to be safe"
     fi
+
+    # must be done before anything the license manager needs is removed
+    releaseLicenses
 
     # stop the process
     systemctl stop dsiprouter
@@ -3681,30 +3699,16 @@ function upgrade() {
         exit 1
     }
 
-    if systemctl is-active -q dsiprouter; then
-        # check shared memory
-        if [[ $(withConfigOwner ${PYTHON_CMD} -c "
+    # read from the last known state of the licenses, dSIPRouter does not have to be running
+    [[ -f "${DSIP_RUN_DIR}/machine_hardware" ]] || writeMachineHardware
+    if [[ $(withConfigOwner ${PYTHON_CMD} -c "
 import os
 os.chdir('${DSIP_PROJECT_DIR}/gui')
 from modules.api.licensemanager.functions import getLicenseStatus
 print(getLicenseStatus(license_tag='DSIP_CORE'))
-        ") != "3" ]]; then
-            printerr 'dSPIRouter core license is not valid'
-            exit 1
-        fi
-    else
-        # manually grab license status
-        if [[ $(withConfigOwner ${PYTHON_CMD} -c "
-import os, sys
-os.chdir('${DSIP_PROJECT_DIR}/gui')
-sys.path.insert(0, '${DSIP_SYSTEM_CONFIG_DIR}/gui')
-from modules.api.licensemanager.functions import licenseDictToStateDict, getLicenseStatusFromStateDict
-import settings
-print(getLicenseStatusFromStateDict(licenseDictToStateDict(settings.DSIP_LICENSE_STORE), 'DSIP_CORE'))
-        ") != "3" ]]; then
-            printerr 'dSPIRouter core license is not valid'
-            exit 1
-        fi
+    ") != "3" ]]; then
+        printerr 'dSPIRouter core license is not valid'
+        exit 1
     fi
 
     printdbg "starting migration from $CURRENT_VERSION to $UPGRADE_VER"
@@ -4229,6 +4233,8 @@ function updatePermissions() {
         mkdir -p /run/kamailio
         chown -R kamailio:kamailio /run/kamailio
         chmod 770 /run/kamailio
+        # the licenses are also checked when dsiprouter is not running
+        writeMachineHardware
 
         # dsiprouter needs to have control over the kamailio dir
         # this allows dsiprouter to update kamailio dynamically
@@ -4244,6 +4250,7 @@ function updatePermissions() {
     # set permissions for files/dirs used by dsiprouter
     setDsiprouterPerms() {
         mkdir -p ${DSIP_RUN_DIR}
+        writeMachineHardware
         chown -R dsiprouter:dsiprouter ${DSIP_RUN_DIR}
         chmod 770 ${DSIP_RUN_DIR}
 
@@ -4393,10 +4400,51 @@ function removeSwapFile() {
     rm -f "${DSIP_SYSTEM_CONFIG_DIR}/.memupdatescomplete"
 }
 
+# save the ID of the (virtual) hardware for the license checks, only root can read it
+# a copied VM often has the same machine ID as the original but not the same hardware
+function writeMachineHardware() {
+    local HARDWARE_ID='' IFACE='' TMP_FILE=''
+
+    # a container only sees the hardware of its host
+    if ! systemd-detect-virt -q -c 2>/dev/null; then
+        HARDWARE_ID=$(tr 'A-F' 'a-f' 2>/dev/null </sys/class/dmi/id/product_uuid)
+        # placeholders used by some vendors
+        case "$HARDWARE_ID" in
+            00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|03000200-0400-0500-0006-000700080009)
+                HARDWARE_ID=''
+                ;;
+        esac
+        if [[ -z "$HARDWARE_ID" ]]; then
+            HARDWARE_ID=$(tr -d '\0' 2>/dev/null </sys/firmware/devicetree/base/serial-number)
+        fi
+    fi
+    if [[ -z "$HARDWARE_ID" ]]; then
+        IFACE=$(ip route show default 2>/dev/null | grep -oP -m 1 'dev \K\S+')
+        [[ -n "$IFACE" ]] && HARDWARE_ID=$(cat "/sys/class/net/${IFACE}/address" 2>/dev/null)
+    fi
+    if [[ -z "$HARDWARE_ID" ]]; then
+        printwarn 'Could not determine the hardware ID, licenses can not be verified'
+        return 1
+    fi
+
+    # the directory belongs to the dsiprouter user, never write through a file that is already there
+    mkdir -p "$DSIP_RUN_DIR" &&
+    TMP_FILE=$(mktemp /run/dsiprouter_hardware.XXXXXXXXXX) &&
+    echo "$HARDWARE_ID" >"$TMP_FILE" &&
+    chmod 444 "$TMP_FILE" &&
+    mv -fT "$TMP_FILE" "${DSIP_RUN_DIR}/machine_hardware" || {
+        rm -f "$TMP_FILE"
+        return 1
+    }
+}
+export -f writeMachineHardware
+
 function licenseManager() {
+    [[ -f "${DSIP_RUN_DIR}/machine_hardware" ]] || writeMachineHardware
+
     # the keys file is passed on stdin, the user the license manager runs as may not have access to it
-    if [[ "$1" == "-import" && -r "$2" ]] && (( $# == 2 )); then
-        withConfigOwner ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/modules/api/licensemanager/cli.py -import - <"$2"
+    if [[ "$1" == "-import" && -r "${@: -1}" ]] && (( $# > 1 )); then
+        withConfigOwner ${PYTHON_CMD} ${DSIP_PROJECT_DIR}/gui/modules/api/licensemanager/cli.py "${@:1:$#-1}" - <"${@: -1}"
         return $?
     fi
 
@@ -4459,7 +4507,7 @@ function usageOptions() {
         " " "-sc <key>|--session-creds=<key>]"
     printf "%-30s %s\n%-30s %s\n%-30s %s\n" \
         "licensemanager" "[-debug] -list|-retrieve <license_key or 'tag=<tag>'>|" \
-        " " "-activate <license_key>|-import <file containing keys>|" \
+        " " "-activate [-move[=<activation id>]] <license_key>|-import [-move] <file containing keys>|" \
         " " "-clear|-deactivate <license_key or 'tag=<tag>'>|" \
         " " "-check <license_key or 'tag=<tag>'>"
     printf "%-30s %s\n" \

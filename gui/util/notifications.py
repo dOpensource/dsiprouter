@@ -33,8 +33,8 @@ def sendEmail(recipients, text_body, html_body=None, subject=settings.MAIL_DEFAU
     :type data:             dict
     :param attachments:     list|tuple
     :type attachments:      files to attach to email
-    :return:                no return value
-    :rtype:                 None
+    :return:                whether the email was sent, only available when called through sendEmail.__wrapped__()
+    :rtype:                 bool
     """
 
     try:
@@ -80,7 +80,7 @@ def sendEmail(recipients, text_body, html_body=None, subject=settings.MAIL_DEFAU
             mailpass = settings.MAIL_PASSWORD
 
         # print("sending email")
-        with smtplib.SMTP(settings.MAIL_SERVER, settings.MAIL_PORT) as server:
+        with smtplib.SMTP(settings.MAIL_SERVER, settings.MAIL_PORT, timeout=30) as server:
             server.connect(settings.MAIL_SERVER, settings.MAIL_PORT)
             server.ehlo()
             if settings.MAIL_USE_TLS:
@@ -91,5 +91,8 @@ def sendEmail(recipients, text_body, html_body=None, subject=settings.MAIL_DEFAU
             server.sendmail(sender, recipients, msg_root_str)
             server.quit()
 
+        return True
+
     except Exception as ex:
         debugException(ex)
+        return False

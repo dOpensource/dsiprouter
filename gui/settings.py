@@ -167,6 +167,11 @@ UAC_REG_ADDR = ''
 # AWS = Amazon Web Services, GCP = Google Cloud Platform, AZURE = Microsoft Azure, DO = Digital Ocean, VULTR = Vultr Cloud
 CLOUD_PLATFORM = ''
 
+# license notification settings
+# comma separated email addresses that are warned before a license expires and told which settings were disabled
+# when empty the notices are only logged
+DSIP_LICENSE_EMAIL = ''
+
 # backup settings
 # where the backups made and restored through the GUI are stored while they are transferred
 BACKUP_FOLDER = '/var/lib/dsiprouter/gui-backups'

@@ -197,6 +197,21 @@
 
         <section class="content-inner">
           <div id="reloading_overlay" class="d-none"></div>
+          {% if session.logged_in %}
+            {% for warning in licenseWarnings() %}
+              <div class="alert alert-{{ 'danger' if warning.time is none else 'warning' }} license-warning" role="alert">
+                <strong>
+                  {% if warning.time is none %}
+                    {{ warning.name }} is turned off because there is no valid license.
+                  {% else %}
+                    The license for {{ warning.name }} {{ 'expired' if warning.problem == 'expired' else 'could not be confirmed' }}. {{ warning.name }} will be turned off on {{ warning.time.strftime('%Y-%m-%d %H:%M') }}.
+                  {% endif %}
+                </strong>
+                {{ warning.effect }}
+                <a href="/licensing">License Manager</a>
+              </div>
+            {% endfor %}
+          {% endif %}
           {% block body %}
           {% endblock %}
         </section>

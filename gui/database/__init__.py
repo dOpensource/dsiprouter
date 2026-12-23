@@ -4,7 +4,7 @@ import sys
 if sys.path[0] != '/etc/dsiprouter/gui':
     sys.path.insert(0, '/etc/dsiprouter/gui')
 
-import base64, bson, inspect, os, glob
+import ast, base64, bson, inspect, os, glob
 import importlib.util
 from collections import OrderedDict
 from enum import Enum
@@ -1036,6 +1036,9 @@ def settingsTableToDict(table_values, updates=None):
     if ',' in table_values['KAM_DB_HOST']:
         table_values['KAM_DB_HOST'] = table_values['KAM_DB_HOST'].split(',')
     #table_values['DSIP_LICENSE_STORE'] = bson.loads(base64.b64decode(table_values['DSIP_LICENSE_STORE']))
+    # the table has the string representation of the dict
+    if isinstance(table_values['DSIP_LICENSE_STORE'], bytes):
+        table_values['DSIP_LICENSE_STORE'] = ast.literal_eval(table_values['DSIP_LICENSE_STORE'].decode('utf-8'))
     return table_values
 
 

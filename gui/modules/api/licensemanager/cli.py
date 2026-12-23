@@ -13,8 +13,10 @@ if __name__ == '__main__':
     __package__ = 'modules.api.licensemanager'
 import settings
 from shared import IO
+from util.ipc import sendSyncSettingsSignal
 from .classes import WoocommerceLicense
-from .functions import getLicenseStatus, licenseDictToStateDict, searchLicenses, addToLicenseStore, removeFromLicenseStore
+from .functions import getLicenseStatus, getLicenseWarnings, licenseDictToStateDict, loadStoredLicenses, searchLicenses, \
+    addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings
 
 def main():
     args = sys.argv[1:]
@@ -36,6 +38,8 @@ def main():
         sys.exit(cmdDeactivate(args))
     if sub_cmd == '-clear':
         sys.exit(cmdClear(args))
+    if sub_cmd == '-release':
+        sys.exit(cmdRelease(args))
     if sub_cmd == '-check':
         sys.exit(cmdCheck(args))
     sys.exit(unknownCmd())
@@ -98,7 +102,50 @@ def cmdList(args):
 
     return 0
 
+def syncRunningGui():
+    # only signal after the last change, the GUI writes the settings it loaded back to disk
+    try:
+        sendSyncSettingsSignal()
+    except (OSError, ValueError) as ex:
+        IO.printwarn(f'could not signal dSIPRouter to load the changed licenses: {ex}')
+
+def removeLicenses(licenses, state_dict):
+    tags = set()
+    try:
+        for license in licenses:
+            released = license.release()
+            if not released and license.machine_match and license.activated:
+                IO.printwarn(f'the activation of this server for the license #{license.id} is not known, contact support to release it')
+            try:
+                removeFromLicenseStore(license, state_dict=state_dict)
+            except:
+                if released:
+                    license.activate()
+                raise
+            tags.update(license.tags)
+    finally:
+        # licenses removed before a failure are handled as well
+        if resetUnlicensedSettings(tags, state_dict=state_dict):
+            IO.printwarn('settings without a valid license were disabled, reload kamailio to apply the change')
+        if state_dict is None:
+            syncRunningGui()
+
+def parseMoveOption(args):
+    """
+    Remove the option to move a license from the arguments: -move or -move=<activation id>
+    """
+    move, activation_id = False, None
+    for arg in [x for x in args if x == '-move' or x[:6] == '-move=']:
+        args.remove(arg)
+        move = True
+        if len(arg) > 5:
+            if not arg[6:].isdecimal():
+                sys.exit(unknownCmd())
+            activation_id = int(arg[6:])
+    return {'move': move, 'activation_id': activation_id}
+
 def cmdActivate(args):
+    move = parseMoveOption(args)
     if len(args) != 1:
         sys.exit(unknownCmd())
     key = args[0]
@@ -107,53 +154,62 @@ def cmdActivate(args):
         state_dict = None
         matches = searchLicenses(license_key=key)
     else:
-        state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+        state_dict = {lc.license_key: lc for lc in loadStoredLicenses()[0]}
         matches = searchLicenses(license_key=key, state_dict=state_dict)
     if len(matches) == 0:
         license = WoocommerceLicense(license_key=key)
     else:
         license = matches[0]
 
-    license.activate()
+    activated = license.activateHere(**move)
     try:
         addToLicenseStore(license, state_dict=state_dict)
     except:
-        license.deactivate()
+        if activated and len(matches) == 0:
+            license.release()
         raise
+    if state_dict is None:
+        syncRunningGui()
 
     IO.printinfo('license successfully activated')
     return 0
 
 def cmdImport(args):
-    if len(args) != 1:
+    move = parseMoveOption(args)
+    if len(args) != 1 or move['activation_id'] is not None:
         sys.exit(unknownCmd())
 
     dsip_runnning = isDsiprouterRunning()
     if dsip_runnning:
         state_dict = None
     else:
-        state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
+        state_dict = {lc.license_key: lc for lc in loadStoredLicenses()[0]}
 
     # the keys are read from stdin when the file is given as "-"
     with (sys.stdin if args[0] == '-' else open(args[0], 'r')) as fp:
         license_keys = [line.strip() for line in fp]
 
-    for license_key in license_keys:
-        if dsip_runnning:
-            matches = searchLicenses(license_key=license_key)
-        else:
-            matches = searchLicenses(license_key=license_key, state_dict=state_dict)
-        if len(matches) == 0:
-            license = WoocommerceLicense(license_key=license_key)
-        else:
-            license = matches[0]
+    try:
+        for license_key in license_keys:
+            if dsip_runnning:
+                matches = searchLicenses(license_key=license_key)
+            else:
+                matches = searchLicenses(license_key=license_key, state_dict=state_dict)
+            if len(matches) == 0:
+                license = WoocommerceLicense(license_key=license_key)
+            else:
+                license = matches[0]
 
-        license.activate()
-        try:
-            addToLicenseStore(license, state_dict)
-        except:
-            license.deactivate()
-            raise
+            activated = license.activateHere(**move)
+            try:
+                addToLicenseStore(license, state_dict)
+            except:
+                if activated and len(matches) == 0:
+                    license.release()
+                raise
+    finally:
+        if dsip_runnning:
+            syncRunningGui()
 
     IO.printinfo('license(s) successfully activated')
     return 0
@@ -183,13 +239,7 @@ def cmdDeactivate(args):
         IO.printwarn('license(s) does not exist on this system')
         return 1
 
-    for license in result:
-        license.deactivate()
-        try:
-            removeFromLicenseStore(license, state_dict=state_dict)
-        except:
-            license.activate()
-            raise
+    removeLicenses(result, state_dict)
 
     IO.printinfo('license(s) successfully deactivated')
     return 0
@@ -213,15 +263,32 @@ def cmdClear(args):
         IO.printwarn('no licenses exist on this system')
         return 0
 
-    for license in result:
-        license.deactivate()
-        try:
-            removeFromLicenseStore(license, state_dict=state_dict)
-        except:
-            license.activate()
-            raise
+    removeLicenses(result, state_dict)
 
     IO.printinfo('all system licenses successfully deactivated')
+    return 0
+
+def cmdRelease(args):
+    """
+    Release the licenses before dSIPRouter is uninstalled, the settings are not changed and all licenses are tried
+    """
+    if len(args) != 0:
+        sys.exit(unknownCmd())
+
+    licenses, failed = loadStoredLicenses()
+    for license in licenses:
+        try:
+            if not license.release() and license.machine_match and license.activated:
+                failed[str(license.id)] = 'the activation of this server is not known'
+        except Exception as ex:
+            failed[str(license.id)] = type(ex).__name__
+    if len(failed) > 0:
+        IO.printwarn('license(s) that could not be deactivated: {}'.format(
+            ', '.join('#{} ({})'.format(license_id, error) for license_id, error in failed.items())
+        ))
+        return 1
+    if len(licenses) > 0:
+        IO.printinfo('all system licenses successfully deactivated')
     return 0
 
 def cmdCheck(args):
@@ -234,7 +301,8 @@ def cmdCheck(args):
         key = args[0]
         tag = None
 
-    if isDsiprouterRunning():
+    # the status of a tag is read from the last known state of the licenses
+    if tag is not None or isDsiprouterRunning():
         status = getLicenseStatus(license_key=key, license_tag=tag)
     else:
         state_dict = licenseDictToStateDict(settings.DSIP_LICENSE_STORE)
@@ -251,6 +319,11 @@ def cmdCheck(args):
         return 1
     if status == 3:
         IO.printinfo('license is present and active')
+        for warning in getLicenseWarnings():
+            if warning['time'] is not None and tag in (None, warning['tag']):
+                IO.printwarn('the license could not be confirmed, {} will be turned off on {}'.format(
+                    warning['name'], warning['time'].replace(microsecond=0)
+                ))
         return 0
     IO.printerr('unable to determine status of license')
     return 1

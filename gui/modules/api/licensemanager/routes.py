@@ -9,7 +9,8 @@ from shared import debugEndpoint, debugException, StatusCodes, getRequestData, u
 from modules.api.api_functions import showApiError, api_security
 from modules.api.licensemanager.classes import WoocommerceLicense, WoocommerceError
 from modules.api.licensemanager.functions import (
-    searchLicenses, addToLicenseStore, removeFromLicenseStore, syncLicensesToGlobalState
+    searchLicenses, addToLicenseStore, removeFromLicenseStore, resetUnlicensedSettings,
+    syncLicensesToGlobalState
 )
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 import settings
@@ -288,8 +289,14 @@ def activateLicense():
 
         {
             license_key: <string>,
-            key_encrypted: <bool>
+            key_encrypted: <bool>,
+            move: <bool>,
+            activation_id: <int>
         }
+
+    If all activations of the license are used the request fails, unless ``move`` is set. In that case the activation of the
+    other server is released. ``activation_id`` selects one if there are multiple, the message of the error lists them.
+    An activation that was selected is always released.
 
     ================
     Response Payload
@@ -322,7 +329,10 @@ def activateLicense():
         data = getRequestData()
 
         # sanity checks (whitelist of acceptable args in the request body)
-        validateRequestArgs(data, allowed_args={'license_key': str, 'key_encrypted': bool}, required_args={'license_key'})
+        validateRequestArgs(
+            data, allowed_args={'license_key': str, 'key_encrypted': bool, 'move': bool, 'activation_id': int},
+            required_args={'license_key'}, extra_checks={'move': lambda x: isinstance(x, bool)}
+        )
 
         if data.get('key_encrypted', False):
             args = dict(key_combo=data['license_key'], decrypt=True)
@@ -335,7 +345,7 @@ def activateLicense():
         else:
             lc = matches[0]
 
-        lc.activate()
+        lc.activateHere(move=data.get('move', False), activation_id=data.get('activation_id'))
         addToLicenseStore(lc)
 
         response_payload['data'].append(dict(lc))
@@ -403,10 +413,14 @@ def deactivateLicense():
         else:
             lc = matches[0]
 
-        lc.deactivate()
+        released = lc.release()
         removeFromLicenseStore(lc)
+        resetUnlicensedSettings(lc.tags, in_gui=True)
 
+        response_payload['kamreload'] = getSharedMemoryDict(STATE_SHMEM_NAME)['kam_reload_required']
         response_payload['msg'] = 'deactivation succeeded'
+        if not released and lc.machine_match and lc.activated:
+            response_payload['msg'] = 'The license was removed, but the activation of this server is not known. Contact support to release it.'
         return jsonify(response_payload), StatusCodes.HTTP_OK
 
     except WoocommerceError as ex:
