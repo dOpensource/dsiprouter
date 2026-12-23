@@ -341,18 +341,18 @@
     });
 
     carriergroups_tbody.on('click', '#open-Update', function() {
-      var row_index = $(this).parent().parent().parent().index() + 1;
-      var c = document.getElementById('carrier-groups');
-      var gwgroup = $(c).find('tr:eq(' + row_index + ') td:eq(1)').text();
-      var name = $(c).find('tr:eq(' + row_index + ') td:eq(2)').text();
-      var gwlist = $(c).find('tr:eq(' + row_index + ') td:eq(3)').text();
-      var authtype = $(c).find('tr:eq(' + row_index + ') td:eq(4)').text();
-      var r_username = $(c).find('tr:eq(' + row_index + ') td:eq(5)').text();
-      var auth_password = $(c).find('tr:eq(' + row_index + ') td:eq(6)').text();
-      var auth_domain = $(c).find('tr:eq(' + row_index + ') td:eq(7)').text();
-      var auth_username = $(c).find('tr:eq(' + row_index + ') td:eq(8)').text();
-      var auth_proxy = $(c).find('tr:eq(' + row_index + ') td:eq(9)').text();
-      var lb_enabled = $(c).find('tr:eq(' + row_index + ') td:eq(10)').text();
+      // the auth_password cell is only rendered for admins
+      var row = $(this).closest('tr');
+      var gwgroup = row.find('td.gwgroup').text();
+      var name = row.find('td.name').text();
+      var gwlist = row.find('td.gwlist').text();
+      var authtype = row.find('td.authtype').text();
+      var r_username = row.find('td.r_username').text();
+      var auth_password = row.find('td.auth_password').text();
+      var auth_domain = row.find('td.auth_domain').text();
+      var auth_username = row.find('td.auth_username').text();
+      var auth_proxy = row.find('td.auth_proxy').text();
+      var lb_enabled = row.find('td.lb_enabled').text();
 
       // grab modals to change
       var modal_body = $('#edit-group .modal-body');

@@ -14,7 +14,8 @@
 
 {% block table %}
   <!-- settings table -->
-  <table id="settings-table" class="table table-striped table-centered">
+  <table id="settings-table" class="table table-striped table-centered"
+         data-editable="{{ 'true' if 'dsip_admin' in user_groups else 'false' }}">
     <thead>
     <tr class='element-row'>
       <th><input type="checkbox" class="checkall"/></th>

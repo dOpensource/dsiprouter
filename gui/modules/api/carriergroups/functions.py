@@ -9,6 +9,7 @@ import settings
 from shared import debugException, debugEndpoint, stripDictVals, strFieldsToDict, dictToStrFields, showError
 from database import startSession, DummySession, Gateways, Address, UAC, GatewayGroups, Dispatcher, DsipGwgroup2LB, \
     OutboundRoutes
+from modules.api.api_functions import api_has_roles
 from util.ipc import STATE_SHMEM_NAME, getSharedMemoryDict
 from util.networking import hostToIP, safeUriToHost, safeFormatSipUri, safeStripPort, encodeSipUser
 
@@ -171,15 +172,20 @@ def addUpdateCarrierGroups(data=None):
 
             # auth form
             if authtype == "userpwd" and (plugin_name is None or plugin_name == ''):
+                uac_updates = {
+                    'l_username': username, 'r_username': username, 'auth_username': auth_username,
+                    'auth_password': auth_password, 'r_domain': auth_domain, 'realm': auth_realm,
+                    'auth_proxy': auth_proxy, 'flags': UAC.FLAGS.REG_ENABLED.value
+                }
+                # the stored password is only shown to admins, for other users it is kept when no new one is provided
+                if not auth_password and not api_has_roles(['dsip_admin']):
+                    Uacreg = db.query(UAC).filter(UAC.l_uuid == gwgroup).first()
+                    if Uacreg is not None:
+                        if auth_domain != Uacreg.r_domain or auth_proxy != Uacreg.auth_proxy:
+                            raise http_exceptions.BadRequest("Auth password is required to change the auth domain or proxy")
+                        del uac_updates['auth_password']
                 # update uacreg if exists, otherwise create
-                if not db.query(UAC).filter(UAC.l_uuid == gwgroup).update(
-                    {
-                        'l_username': username, 'r_username': username, 'auth_username': auth_username,
-                        'auth_password': auth_password, 'r_domain': auth_domain, 'realm': auth_realm,
-                        'auth_proxy': auth_proxy, 'flags': UAC.FLAGS.REG_ENABLED.value
-                    },
-                    synchronize_session=False
-                ):
+                if not db.query(UAC).filter(UAC.l_uuid == gwgroup).update(uac_updates, synchronize_session=False):
                     Uacreg = UAC(gwgroup, username, auth_password, realm=auth_domain, auth_username=auth_username,
                                     auth_proxy=auth_proxy, local_domain=settings.EXTERNAL_FQDN, remote_domain=auth_domain)
                     db.add(Uacreg)
@@ -220,18 +226,27 @@ def addUpdateCarrierGroups(data=None):
         error = "db"
         db.rollback()
         db.flush()
+        # the API routes create the response for the error
+        if data is not None:
+            raise
         return showError(type=error)
     except http_exceptions.HTTPException as ex:
         debugException(ex)
         error = "http"
         db.rollback()
         db.flush()
+        # the API routes create the response for the error
+        if data is not None:
+            raise
         return showError(type=error)
     except Exception as ex:
         debugException(ex)
         error = "server"
         db.rollback()
         db.flush()
+        # the API routes create the response for the error
+        if data is not None:
+            raise
         return showError(type=error)
     finally:
         db.close()

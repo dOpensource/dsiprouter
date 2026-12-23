@@ -87,6 +87,21 @@ def showApiError(ex, payload=None):
 
     return createApiResponse(**payload, status_code=status_code)
 
+def api_has_roles(required_roles):
+    """
+    Check whether the caller of an API route has one of the given roles\n
+    API token callers are already checked by api_security and have every role
+
+    :param required_roles:  role names to check for
+    :type required_roles:   list
+    :return:                whether the caller has one of the roles
+    :rtype:                 bool
+    """
+    if not session.get('logged_in'):
+        return True
+    return bool(set(session.get('user_groups', []) or []).intersection(required_roles))
+
+
 def api_require_roles(required_roles):
     """
     Deny access to an API route unless the GUI session user has one of the given roles\n
@@ -99,7 +114,7 @@ def api_require_roles(required_roles):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
-            if session.get('logged_in') and not set(session.get('user_groups', []) or []).intersection(required_roles):
+            if not api_has_roles(required_roles):
                 return createApiResponse(
                     error='http',
                     msg='Forbidden - You do not have permission to access this resource',

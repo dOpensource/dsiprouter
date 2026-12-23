@@ -8,7 +8,7 @@ if sys.path[0] != '/etc/dsiprouter/gui':
 
 from flask import Blueprint, jsonify, request, Response, session
 from database import startSession, DummySession
-from modules.api.api_functions import createApiResponse, showApiError, api_security
+from modules.api.api_functions import createApiResponse, showApiError, api_has_roles, api_security
 from modules.api.api_routes import addEndpointGroups
 from modules.api.licensemanager.functions import getLicenseStatus
 from shared import getRequestData, rowToDict
@@ -171,6 +171,17 @@ class VoiceAgentContainer(dockerContainer):
 
 
 
+# only shown to admins, other users can replace them
+AGENT_SECRETS = ('webhook_secret', 'agent_services_api_key')
+
+
+def _agent_to_dict(agent):
+    data = rowToDict(agent)
+    if api_has_roles(['dsip_admin']):
+        return data
+    return {k: '' if k in AGENT_SECRETS else v for k, v in data.items()}
+
+
 def _map_payload_to_agent(payload):
     # Map incoming payload keys to dSIPAgent attributes
     mapped = {}
@@ -284,13 +295,13 @@ def get_agent(agent_id=None):
         if agent_id is None:
             # list all
             agents = db.query(dSIPAgent).all()
-            data = [rowToDict(a) for a in agents]
+            data = [_agent_to_dict(a) for a in agents]
             return createApiResponse(msg='Agents retrieved', data=data)
         else:
             agent = db.query(dSIPAgent).filter(dSIPAgent.id == agent_id).first()
             if agent is None:
                 raise http_exceptions.NotFound('Agent not found')
-            return createApiResponse(msg='Agent retrieved', data=[rowToDict(agent)])
+            return createApiResponse(msg='Agent retrieved', data=[_agent_to_dict(agent)])
     except Exception as ex:
         db.rollback()
         db.flush()
@@ -308,7 +319,6 @@ def create_agent():
         db = startSession()
         payload = getRequestData()
         mapped = _map_payload_to_agent(payload)
-        print(f'Mapped payload for agent creation: {mapped}')
 
         # Without a valid DSIP_CORE license, limit this module to 2 voice agents.
         if getLicenseStatus(license_tag='DSIP_CORE') != 3:
@@ -367,7 +377,7 @@ def create_agent():
         db.flush()
         db.commit()
 
-        return createApiResponse(msg='Agent created', data=[rowToDict(agent)])
+        return createApiResponse(msg='Agent created', data=[_agent_to_dict(agent)])
     except Exception as ex:
         db.rollback()
         db.flush()
@@ -391,6 +401,9 @@ def update_agent(agent_id):
 
         # update fields
         for k, v in mapped.items():
+            # the stored secrets are not shown to other users, keep them when no new one is provided
+            if k in AGENT_SECRETS and not v and not api_has_roles(['dsip_admin']):
+                continue
             # map keys to attribute names on the model
             if hasattr(agent, k):
                 setattr(agent, k, v)
@@ -399,7 +412,7 @@ def update_agent(agent_id):
         db.flush()
         db.commit()
 
-        return createApiResponse(msg='Agent updated', data=[rowToDict(agent)])
+        return createApiResponse(msg='Agent updated', data=[_agent_to_dict(agent)])
     except Exception as ex:
         db.rollback()
         db.flush()
@@ -636,7 +649,6 @@ def get_projects_by_provider(provider):
         headers = {'Authorization': f'Bearer {settings.VOICEAI_OPENAI_KEY}'
                    , 'Content-Type': 'application/json'}
        
-        print(headers)
         r = requests.get(f'{OPENAI_BASE_URL}/organization/projects', headers=headers)
         if r.status_code != 200:
             raise http_exceptions.InternalServerError(f'Failed to retrieve projects from provider: {provider}. \
