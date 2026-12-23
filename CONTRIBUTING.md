@@ -7,14 +7,17 @@ This guide will provide you with the tools to start developing on the dSIPRouter
 First we will get our dev environment setup.
 We recommend you create a local or cloud hosted VM for your dev environment.
 
-1. Clone the **qa** branch and create a feature branch for your changes.
+1. Fork the repo on GitHub, clone your fork and create a feature branch from the **qa** branch of dSIPRouter.
 All changes are merged to **qa** first, **master** only has released versions.
+The release tags are needed to update the changelog, forks do not get new ones on their own.
 In this example we want to add support for **Ubuntu 24.04**.
 
     ```bash
-    git clone -b qa https://github.com/dOpensource/dsiprouter.git /opt/dsiprouter
+    git clone https://github.com/<your username>/dsiprouter.git /opt/dsiprouter
     cd /opt/dsiprouter
-    git checkout -b feature-ubuntu-24.04
+    git remote add upstream https://github.com/dOpensource/dsiprouter.git
+    git fetch --tags upstream
+    git checkout --no-track -b feature-ubuntu-24.04 upstream/qa
     ```
 
 2. Install dSIPRouter with dev options.
@@ -39,7 +42,7 @@ Instead you should check which changes you need to keep by running diff:
     You should be able to pick out which changes were generated on install and which changes you need to keep.
     You can then merge the changes you need into the project source files.
 
-4. Then commit, and push the changes to your feature branch.
+4. Then commit, and push the changes to the feature branch of your fork.
 
     ```bash
     git add <changed files>
@@ -54,7 +57,7 @@ Instead you should check which changes you need to keep by running diff:
    - resolve git references in your commit message
 
    If you are committing to a different remote (i.e. not origin), then you need to let our hooks know beforehand.
-   This is useful if you forked dsiprouter, or you have a secondary upstream/downstream remote:
+   This is useful if you have write access to dSIPRouter, or you have another downstream remote:
 
    ```bash
    git commit --remote=upstream

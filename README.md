@@ -119,7 +119,6 @@ Details on training can be found [here](https://dopensource.com/product/dsiprout
   - Teleblock blacklist support
 - Administration
   - Backup and restore
-  - Upgrades from the CLI
 - WebSockets enabled by default
 - Voice AI Gateway, up to 2 agents
 
@@ -129,7 +128,7 @@ The [dSIPRouter subscriptions](https://dsiprouter.org/pricing/) add:
 
 - Access to the API with an API token
 - Call Detail Records in the UI
-- Upgrades from the UI
+- Upgrades from the UI and the CLI
 - Voice AI Gateway without a limit on the number of agents
 - WebRTC Proxy
 - Microsoft Teams Direct Routing
