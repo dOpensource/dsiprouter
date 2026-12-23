@@ -56,7 +56,8 @@ A request of the same kind made less than 60 seconds after the last one is start
 Upgrade to 0.795
 --------------------
 
-Upgrading from version 0.78, 0.79, 0.791, 0.792, 0.793, or 0.794 to 0.795 can be done using the auto upgrade feature via the UI or CLI.
+Upgrading from version 0.79, 0.791, 0.792, 0.793, or 0.794 to 0.795 can be done using the auto upgrade feature via the UI or CLI.
+Version 0.78 can not be upgraded to 0.795 directly, upgrade to 0.794 first.
 
 To upgrade using the UI click the "Upgrade Now" button:
 
@@ -73,9 +74,7 @@ What is changed depends on the installed version:
 
 - From 0.793 and 0.794 dSIPRouter is reinstalled. Kamailio is not reinstalled, its config is generated again and its database is updated.
 - From 0.79, 0.791 and 0.792 Kamailio is reinstalled as well, if it is installed. The data of its database is saved before and restored after the reinstall.
-- From 0.78 RTPEngine is reinstalled too, if it is installed, and its config is generated again.
-  An install of 0.78 that is not located in ``/opt/dsiprouter`` can not be upgraded.
-- From every version RTPEngine is also reinstalled when the installed RTPEngine is not the version this release installs for the operating system.
+- From every version RTPEngine is also reinstalled, if it is installed, when the installed RTPEngine is not the version this release installs for the operating system.
 
 The upgrade lists the services that have to be restarted when it is done.
 

@@ -154,8 +154,6 @@ OLD_VERSION=$(getConfigAttrib 'VERSION' "$DSIP_CONFIG_FILE")
 # kamailio has to be reinstalled: its modules or install scripts changed, or tables of its DB that schema.sql does not change
 # otherwise its configs are generated again and its DB is updated with schema.sql and repair.sql
 KAM_CHANGED=0
-# installed by 0.78 only: unit files that replace the unit of the package, rtpengine reading its config from the dsiprouter config dir
-LEGACY_LAYOUT=0
 # project files removed since the installed version, copying the new project files over the old ones leaves them behind
 REMOVED_PROJECT_FILES=(
     cloud/build_image.sh
@@ -168,44 +166,11 @@ case "$OLD_VERSION" in
 0.79|0.791|0.792)
     KAM_CHANGED=1
     ;;
-0.78)
-    KAM_CHANGED=1
-    LEGACY_LAYOUT=1
-    REMOVED_PROJECT_FILES+=(
-        dnsmasq/init.d/dnsmasq
-        rtpengine/rtpengine-start-pre
-        rtpengine/rtpengine-stop-post
-        gui/static/css/bootstrap-theme.css
-        gui/static/css/bootstrap-theme.css.map
-        gui/static/css/bootstrap-theme.min.css
-        gui/static/css/bootstrap-theme.min.css.map
-        gui/static/css/bootstrap-toggle.css
-        gui/static/css/bootstrap-toggle.min.css
-        gui/static/css/titatoggle-dist.css
-        gui/static/fonts/glyphicons-halflings-regular.eot
-        gui/static/fonts/glyphicons-halflings-regular.svg
-        gui/static/fonts/glyphicons-halflings-regular.ttf
-        gui/static/fonts/glyphicons-halflings-regular.woff
-        gui/static/fonts/glyphicons-halflings-regular.woff2
-        gui/static/js/bootstrap-datepicker.min.js
-        gui/static/js/bootstrap-toggle.js
-        gui/static/js/bootstrap-toggle.min.js
-        gui/static/js/bootstrap-toggle.min.js.map
-        gui/static/js/bootstrap.js
-        gui/static/js/bootstrap.min.js
-    )
-    ;;
 *)
     printerr "upgrading from version ${OLD_VERSION:-unknown} to ${NEW_VERSION} is not supported, no changes were made"
     exit 1
     ;;
 esac
-
-# 0.78 found its project files next to the dsiprouter.sh that was run, later releases only run from /opt/dsiprouter
-if (( LEGACY_LAYOUT == 1 )) && [[ ! /opt/dsiprouter -ef "$OLD_PROJECT_DIR" ]]; then
-    printerr "dSIPRouter is installed in ${OLD_PROJECT_DIR}, this release only runs from /opt/dsiprouter, no changes were made"
-    exit 1
-fi
 
 printdbg 'validating system configuration'
 if ! dsiprouter licensemanager -check tag=DSIP_CORE; then
@@ -396,38 +361,9 @@ if [[ -f "${DSIP_SYSTEM_CONFIG_DIR}/.dsiprouterinstalled" ]]; then
 fi
 if [[ -f "${DSIP_SYSTEM_CONFIG_DIR}/.rtpengineinstalled" ]]; then
     OLD_RTPENGINE_VER=$(rtpengine -v 2>&1 | awk '{print $2}' | cut -d '~' -f 2)
-    # the rtpengine install of 0.78 is replaced even at the same version
-    # its rtpengine user can not read the config once the dsiprouter config dir belongs to the dsiprouter group
-    if (( LEGACY_LAYOUT == 1 )) || [[ "$OLD_RTPENGINE_VER" != "$NEW_RTPENGINE_VER" ]]; then
+    if [[ "$OLD_RTPENGINE_VER" != "$NEW_RTPENGINE_VER" ]]; then
         REINSTALL_RTPENGINE=1
     fi
-fi
-
-# 0.78 stored DSIP_LICENSE_STORE encoded in dsip_settings, later releases store it as the GUI writes it
-# only matters when the GUI loads its settings from the DB, the value the reinstalled GUI wrote is then kept for that column
-LEGACY_LICENSE_STORE=0
-if (( LEGACY_LAYOUT == 1 && REINSTALL_KAMAILIO == 1 && REINSTALL_DSIPROUTER == 1 )) &&
-    [[ "$(getConfigAttrib 'LOAD_SETTINGS_FROM' "$DSIP_CONFIG_FILE")" == 'db' ]]; then
-    LEGACY_LICENSE_STORE=1
-fi
-
-# a unit file of 0.78 that is unchanged gets the drop-in later releases install, so an update of the package can not undo the unit
-# the unit is matched against the unit files of the installed project, which are replaced when the project files are migrated
-declare -A LEGACY_UNIT_DROPINS=()
-if (( LEGACY_LAYOUT == 1 )); then
-    for SERVICE in nginx dnsmasq; do
-        [[ -f "${DSIP_SYSTEM_CONFIG_DIR}/.${SERVICE}installed" ]] || continue
-        [[ -e "/etc/systemd/system/${SERVICE}.service.d/override.conf" ]] && continue
-        for FILE in "${OLD_PROJECT_DIR}/${SERVICE}/systemd/${SERVICE}"-v*.service; do
-            if cmp -s "$FILE" "/lib/systemd/system/${SERVICE}.service" && [[ -f "${NEW_PROJECT_DIR}/${SERVICE}/systemd/${FILE##*/}" ]]; then
-                LEGACY_UNIT_DROPINS["$SERVICE"]="${FILE##*/}"
-                break
-            fi
-        done
-        if [[ -z "${LEGACY_UNIT_DROPINS[$SERVICE]:-}" ]]; then
-            printwarn "${SERVICE}.service is not the unit installed by dSIPRouter ${OLD_VERSION}, it is left as it is"
-        fi
-    done
 fi
 
 DB_CONNECTED=0
@@ -996,32 +932,6 @@ function setKamDBSettingsVersion() {
     }
 }
 
-# prints DSIP_LICENSE_STORE of the dsip_settings row of this install as hex
-# usage: getKamDBLicenseStoreHex
-# output: the hex encoded value, nothing when the table or the row does not exist
-# returns: 0 on success, non zero otherwise
-function getKamDBLicenseStoreHex() {
-    local TABLE_FOUND DSIP_ID_VALUE
-
-    TABLE_FOUND=$(kamDBTablesIn "$KAM_DB_NAME" dsip_settings) || return 1
-    [[ -n "$TABLE_FOUND" ]] || return 0
-    DSIP_ID_VALUE=$(getSettingsDsipId) || return 1
-    withRootDBConn --db="$KAM_DB_NAME" mysql -sN -e "SELECT HEX(DSIP_LICENSE_STORE) FROM dsip_settings WHERE DSIP_ID='${DSIP_ID_VALUE}';" </dev/null
-}
-
-# sets DSIP_LICENSE_STORE of the dsip_settings row of this install
-# usage: setKamDBLicenseStoreHex <hex encoded value>
-# notes: the statement is passed on stdin, the value can be longer than a command line argument may be
-# returns: 0 on success, non zero otherwise
-function setKamDBLicenseStoreHex() {
-    local HEX="$1"
-    local DSIP_ID_VALUE
-
-    [[ "$HEX" =~ ^[0-9A-Fa-f]+$ ]] || return 1
-    DSIP_ID_VALUE=$(getSettingsDsipId) || return 1
-    withRootDBConn --db="$KAM_DB_NAME" mysql <<<"UPDATE dsip_settings SET DSIP_LICENSE_STORE=UNHEX('${HEX}') WHERE DSIP_ID='${DSIP_ID_VALUE}';"
-}
-
 # lists the installed packages matching PKG_PATTERNS, one per line as: name, version, architecture (tab separated)
 function listTrackedPackages() {
     if cmdExists 'apt-get'; then
@@ -1381,14 +1291,8 @@ function updateKamDB() {
 function restoreKamDBAfterReinstall() {
     local ACCOUNTS ACCOUNT TABLES DERIVED
     local ACCOUNT_LIST=() TABLE_LIST=() DERIVED_LIST=()
-    local LICENSE_STORE_HEX=''
 
     withRootDBConn --db="$KAM_DB_NAME" mysql <"${UPGRADE_DIR}/schema.sql" || return 1
-
-    # read before the tables are emptied, the reinstalled GUI wrote the license store of settings.py to its row
-    if (( LEGACY_LICENSE_STORE == 1 )); then
-        LICENSE_STORE_HEX=$(getKamDBLicenseStoreHex) || return 1
-    fi
 
     # custom tables the saved DB had are recreated empty, the installer tables that exist are kept as the installer defined them
     restoreKamDBObjects "$KAM_DB_NAME" TABLE || return 1
@@ -1422,18 +1326,6 @@ function restoreKamDBAfterReinstall() {
     importKamDBDataFile "$KAMDB_DERIVED_FILE" || return 1
     # the saved rows can have values the triggers of the installed version got wrong
     withRootDBConn --db="$KAM_DB_NAME" mysql <"${UPGRADE_DIR}/repair.sql" || return 1
-
-    # the saved row has the license store in the encoding of 0.78, which the GUI of this release does not decode
-    if (( LEGACY_LICENSE_STORE == 1 )); then
-        if [[ -n "$LICENSE_STORE_HEX" ]]; then
-            setKamDBLicenseStoreHex "$LICENSE_STORE_HEX" || {
-                printerr "could not set DSIP_LICENSE_STORE in ${KAM_DB_NAME}.dsip_settings"
-                return 1
-            }
-        else
-            printwarn "DSIP_LICENSE_STORE in ${KAM_DB_NAME}.dsip_settings is kept in the encoding of ${OLD_VERSION}, import the license keys again if they are not loaded"
-        fi
-    fi
 
     # routines before views: a view that calls a custom function cannot be created until the function exists
     restoreKamDBObjects "$KAM_DB_NAME" PROCEDURE || return 1
@@ -1518,22 +1410,6 @@ function refreshInstalledScripts() {
     for DST in "${!INSTALLED_SCRIPT_COPIES[@]}"; do
         [[ -f "$DST" ]] || continue
         install -m 755 "${DSIP_PROJECT_DIR}/${INSTALLED_SCRIPT_COPIES[$DST]}" "$DST" || return 1
-    done
-}
-
-# adds the drop-in of this release to the units found in LEGACY_UNIT_DROPINS, the same files the installer of this release writes
-# usage: installLegacyUnitDropins
-# notes: the caller reloads systemd, the unit file of 0.78 stays in place and the drop-in sets every directive of it again
-# returns: 0 on success, non zero otherwise
-function installLegacyUnitDropins() {
-    local SERVICE DROPIN_DIR
-
-    for SERVICE in "${!LEGACY_UNIT_DROPINS[@]}"; do
-        DROPIN_DIR="/etc/systemd/system/${SERVICE}.service.d"
-        mkdir -p "$DROPIN_DIR" &&
-            cp -f "${DSIP_PROJECT_DIR}/${SERVICE}/systemd/${LEGACY_UNIT_DROPINS[$SERVICE]}" "${DROPIN_DIR}/override.conf" &&
-            chmod 755 "$DROPIN_DIR" &&
-            chmod 644 "${DROPIN_DIR}/override.conf" || return 1
     done
 }
 
@@ -1625,9 +1501,8 @@ function applyUpgrade() {
         return 1
     }
 
-    printdbg 'updating installed scripts and systemd units'
+    printdbg 'updating installed scripts'
     refreshInstalledScripts || return 1
-    installLegacyUnitDropins || return 1
 
     # the conditional markers and source dirs are removed so the installer runs the reinstall
     if (( REINSTALL_KAMAILIO == 1 )); then
