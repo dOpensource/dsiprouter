@@ -1,7 +1,9 @@
 # dSIPRouter Platform
 
 
-[<p align="center"><img src="docs/dsiprouter_300px.png" alt="dSIPRouter Logo" width="300"/></p>](https://dsiprouter.org)
+<p align="center">
+  <a href="https://dsiprouter.org"><img src="docs/dsiprouter_300px.png" alt="dSIPRouter Logo" width="300"/></a>
+</p>
 
 
 ## What is dSIPRouter?
@@ -13,25 +15,26 @@ Provide services to customers that have an on-premise PBX such as FreePBX, Fusio
 We have support for IP and credential based authentication.
 
 - **Hosted PBX services:**
-Proxy SIP Endpoint requests to a multi-tenant PBX such as FusionPBX or single-tenant such as FreePBX.
-We have an integration with FusionPBX that make this really easy and scalable!
+Proxy SIP endpoint requests to a multi-tenant PBX such as FusionPBX or a single-tenant PBX such as FreePBX.
+We have an integration with FusionPBX that makes this really easy and scalable!
 
-- **Microsoft Teams Direct Routing (Core Subscription Required):**
-We can provide SBC functionality that allows dSIPRouter to interconnect your existing voice infrastructure or VoIP carrier to your Microsoft Teams environment.
+- **Microsoft Teams Direct Routing (Subscription Required):**
+Interconnect your existing voice infrastructure or VoIP carrier with your Microsoft Teams environment, with dSIPRouter as the SBC.
 
-- **WebRTC Proxy (Core Subscription Required):**
-We can provide functionality that allows dSIPRouter to register WebRTC clients to PBX's that has extensions being exposed as just UDP and TCP.  Hence, becoming a WebRTC Proxy.
+- **WebRTC Proxy (Subscription Required):**
+Register WebRTC clients to a PBX that only exposes its extensions over UDP and TCP.
 
 - **Voice AI Gateway:**
-dSIPRouter can host and manage your Voice AI agents.  This allows you manage all the components needed to deploy Voice AI agents using one interface.  We currently support OpenAI Realtime Agents.  But, based on demand, we will support other Voice AI solutions.
+Host and manage your Voice AI agents, and all the components needed to deploy them, from one interface.
+We currently support OpenAI Realtime Agents and will add other Voice AI solutions based on demand.
 
-The dSIPRouter UI allows you to manage the platform.  We also make it easy to intergrate dSIPRouter into your existing workflow by using our [API](https://www.postman.com/dopensource/workspace/dsiprouter/overview)
+The platform is managed from the dSIPRouter UI. It can be integrated into your existing workflow with our [API](https://www.postman.com/dopensource/workspace/dsiprouter/overview).
 
 **Follow us at [#dsiprouter](https://twitter.com/dsiprouter) on X to get the latest updates on dSIPRouter**
 
 ### Project Web Site
 
-Check out our official website [dsiprouter.org](http://dsiprouter.org)
+Check out our official website [dsiprouter.org](https://dsiprouter.org)
 
 ### Demo System
 
@@ -43,25 +46,30 @@ Demo system GUI Credentials:
 
 Demo system API Credentials:
 
-You can test out the API using the demo system.  We have defined a [Postman](https://www.postman.com/dopensource/workspace/dsiprouter/overview) collection that will make the process easier.  The API token is below:
+You can test the API using the demo system. We have defined a [Postman](https://www.postman.com/dopensource/workspace/dsiprouter/overview) collection that makes the process easier. The API token is below:
 
 - bearer token: `9lyrny3HOtwgjR6JIMwRaMej9LijIS835zhVbD8ywHDzXT07Xm6vem1sgfvWkFz3`
 
 ### Documentation
 
-You can find our documentation online: [dSIPRouter Documentation](https://dsiprouter.readthedocs.io/en/latest)
-For a list of updates and changes refer to our [Changelog](CHANGELOG.md)
+- Online: [dSIPRouter Documentation](https://dsiprouter.readthedocs.io/en/latest)
+- In-app: every install serves the documentation of its own version at `https://<your dSIPRouter host>:5000/docs/index.html`.
+It also has the developer documentation and a reference of all GUI and API routes.
+- Changes: see the [release notes](https://github.com/dOpensource/dsiprouter/releases) and the [Changelog](CHANGELOG.md)
 
 ### Contributing
 
-See the [Contributing Guidelines](CONTRIBUTING.md) for more details
+See the [Contributing Guidelines](CONTRIBUTING.md) for more details.
 A current list of contributors can be found [here](CONTRIBUTORS.md)
 
 ### Getting Started
 
-You can find the steps to install of support operating systems:
+The [installation guide](https://dsiprouter.readthedocs.io/en/latest/installing.html) lists the supported operating systems and the prerequisites. The steps to install are:
 
-- [Debian Based Systems](https://dsiprouter.readthedocs.io/en/latest/debian_install.html#debian-install)
+- [Debian Based Systems](https://dsiprouter.readthedocs.io/en/latest/debian_install.html)
+- [RHEL Based Systems](https://dsiprouter.readthedocs.io/en/latest/rhel_install.html)
+
+To upgrade an existing install see the [upgrade guide](https://dsiprouter.readthedocs.io/en/latest/upgrading.html).
 
 ### Support
 
@@ -78,38 +86,57 @@ Details on training can be found [here](https://dopensource.com/product/dsiprout
 
 ### Supported Features
 
+#### Included
+
 - Carrier Management
   - Manage carriers as a group
 - Endpoint Management
   - Manage endpoints as a group
-  - Call Limiting per Endpoint Group
-  - Call Detail Records generation per Endpoint Group
+  - Call limiting per Endpoint Group
+  - Call Detail Record reports per Endpoint Group
 - Notification System
-  - Over Call Limit Notifications
-  - Endpoint Failure Notifications
-  - Call Detail Record Notifications
+  - Over call limit notifications
+  - Endpoint failure notifications
+  - Call Detail Record notifications
 - Enhanced DID Management
-  - DID Failover to a Carrier/Endpoint Group or DID
-  - DID Hard Forwarding to a Carrier/Endpoint Group or DID
+  - DID failover to a Carrier/Endpoint Group or DID
+  - DID hard forwarding to a Carrier/Endpoint Group or DID
   - Flowroute DID synchronization
+  - Number enrichment
 - Enhanced Route Management
-  - FusionPBX Domain Routing Enhancements
-  - Outbound / Inbound DID prefix routing
-  - Least Cost Locality Outbound routing
+  - FusionPBX domain routing enhancements
+  - Outbound / inbound DID prefix routing
+  - Least cost locality outbound routing
   - Load balancing / sequential routing via groups
   - Integration with your own custom Kamailio routes
-  - E911 Priority routing
-  - Local Extension routing
+  - E911 priority routing
+  - Local extension routing
   - Voicemail routing
 - Security
-  - TLS Enabled by Default
+  - Multiple users with role based access
+  - TLS enabled by default, with certificate management in the UI
   - Rate-limiting / DOS protection
   - Teleblock blacklist support
-- High Availablity (Subscription Required)
-  - Mysql Active-Active replication
+- Administration
+  - Backup and restore
+  - Upgrades from the CLI
+- WebSockets enabled by default
+- Voice AI Gateway, up to 2 agents
+
+#### Subscription Required
+
+The [dSIPRouter subscriptions](https://dsiprouter.org/pricing/) add:
+
+- Access to the API with an API token
+- Call Detail Records in the UI
+- Upgrades from the UI
+- Voice AI Gateway without a limit on the number of agents
+- WebRTC Proxy
+- Microsoft Teams Direct Routing
+- TransNexus integration
+- STIR/SHAKEN
+- High Availability
+  - MySQL Active-Active replication
   - Pacemaker / Corosync Active-Passive floating IP
   - dSIPRouter cluster synchronization
   - Kamailio DMQ replication
-- Microsoft Teams Support (Subscription Required)
-- WebSockets Enabled by Default
-- Voice AI Gateway

@@ -7,13 +7,14 @@ This guide will provide you with the tools to start developing on the dSIPRouter
 First we will get our dev environment setup.
 We recommend you create a local or cloud hosted VM for your dev environment.
 
-1. Clone the branch you would like to work on and create a feature branch for your changes.
-In this example we want to add support for **Ubuntu 20.04** to the **master** branch.
+1. Clone the **qa** branch and create a feature branch for your changes.
+All changes are merged to **qa** first, **master** only has released versions.
+In this example we want to add support for **Ubuntu 24.04**.
 
     ```bash
-    git clone -b master https://github.com/dOpensource/dsiprouter.git /opt/dsiprouter
+    git clone -b qa https://github.com/dOpensource/dsiprouter.git /opt/dsiprouter
     cd /opt/dsiprouter
-    git checkout -b feature-ubuntu-20.04
+    git checkout -b feature-ubuntu-24.04
     ```
 
 2. Install dSIPRouter with dev options.
@@ -24,12 +25,12 @@ You may need different flags depending on where you deploy (servernat, etc..)
     ```
 
     This will run through the entire install process, then configure your git environment for the dsiprouter repo.
-    For the rest of this walkthrough assume your starting location is in project root (default `/etc/dsiprouter`).
+    For the rest of this walkthrough assume your starting location is in project root (default `/opt/dsiprouter`).
 
 3. Make your changes..
 Then prior to commit make sure you reset any defaults in `settings.py` or `kamailio.cfg`.
-You should **not** be commiting the generated versions from `/etc/dsiprouter`, this will include changes to the defaults.
-Instead you should check which changes you need to keep by runnning diff:
+You should **not** be committing the generated versions from `/etc/dsiprouter`, this will include changes to the defaults.
+Instead you should check which changes you need to keep by running diff:
 
     ```bash
     diff /etc/dsiprouter/gui/settings.py /opt/dsiprouter/gui/settings.py
@@ -41,9 +42,9 @@ Instead you should check which changes you need to keep by runnning diff:
 4. Then commit, and push the changes to your feature branch.
 
     ```bash
-    git add -A
+    git add <changed files>
     git commit
-    git push
+    git push -u origin feature-ubuntu-24.04
     ```
 
    This will run the git hooks setup earlier and automatically do the following:
@@ -52,7 +53,7 @@ Instead you should check which changes you need to keep by runnning diff:
    - update the contributors doc
    - resolve git references in your commit message
 
-   If your committing to a different remote (i.e. not origin), then you need to let our hooks know beforehand.
+   If you are committing to a different remote (i.e. not origin), then you need to let our hooks know beforehand.
    This is useful if you forked dsiprouter, or you have a secondary upstream/downstream remote:
 
    ```bash
@@ -60,12 +61,25 @@ Instead you should check which changes you need to keep by runnning diff:
    git push upstream
    ```
 
-5. Create a Pull Request on Github (or Merge Request if on gitlab).
+5. Create a Pull Request against the **qa** branch of `dOpensource/dsiprouter`.
+Describe what was changed, why, and how it was tested, and link the issue it resolves.
 See the [Github Docs](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/creating-a-pull-request) for more information.
+
+## Testing
+
+- `testing/` has shell tests that run on an installed system, run all of them with `make -C testing all` or one with `make -C testing run UNIT=1.sh`.
+See the [test documentation](testing/README.md) for what each of them covers.
+- `testing/e2e/` has browser tests of the UI. Set `DSIP_BASE_URL`, `DSIP_TEST_ADMIN_USER` and `DSIP_TEST_ADMIN_PASS` to run them against your dev system:
+
+    ```bash
+    pnpm install
+    pnpm run install:browsers
+    pnpm test
+    ```
 
 ## Core Architecture Principles
 
-- Installation should be less then 10 minutes
+- Installation should be less than 10 minutes
 - Someone with basic SIP knowledge should be able to configure it and place a test call within 10 minutes
 - The API structure should follow the Web UI
 
@@ -91,7 +105,7 @@ For example, this is what the "***Domain***" module looks like:
 | domain.js | gui/static/js/ | Contains the UI Javascript for a module |
 | domain.css | gui/static/css/ | Contains the Cascading Style Sheets for a module |
 | domain*.py | gui/modules/domain/ | Contains the Python scripts |
-| domain*.sql | gui/modules/domain/ | SQL Scripts for installing the database table structure fro the module |
+| domain*.sql | gui/modules/domain/ | SQL Scripts for installing the database table structure for the module |
 
 #### Packaging
 
@@ -109,7 +123,7 @@ We are in the process of refactoring most of the application so that all of the 
 
 #### Adding an API
 
-The following steps will guide you thru the process of adding a new API to
+The following steps will guide you through the process of adding a new API to
 dSIPRouter.  We handle all of the security on your behalf.
 
 1. Add a subdirectory in gui/modules/api/new_api
@@ -144,17 +158,11 @@ curl --insecure -H "Authorization: Bearer $DSIP_TOKEN" -X GET https://$DSIP_HOST
 The buttons on the page should follow the color scheme defined below:
 
 | Button Name | Button Purpose | Button Background Color | Bootstrap5 class / Custom class |
-|-------------|----------------|--------------|
-| Reload | Reload Core dSIPRouter Components | #2188B0| btn-reload |
-| Add | Add new configuration | #198754 | btn-success
-| Update | Update a configuration |        | btn-warning
-| Delete | Delete a configuration |        | btn-danager
-| 
-
-
-
- - REST API
- - CLI Commands
+|-------------|----------------|-------------------------|---------------------------------|
+| Reload | Reload Core dSIPRouter Components | #2188B0 | btn-reload |
+| Add | Add new configuration | #198754 | btn-success |
+| Update | Update a configuration | | btn-warning |
+| Delete | Delete a configuration | | btn-danger |
 
 ### Development Environment
 
